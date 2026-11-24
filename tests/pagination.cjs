@@ -298,7 +298,7 @@ async function main() {
       }
       return shots.map(buffer=>Array.from(new Uint8Array(buffer)));
     });
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "yigao-chengkan-layout-"));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "draft-to-page-layout-"));
     for (const [i, bytes] of result.entries()) {
       const png = Buffer.from(bytes);
       assert.equal(png.readUInt32BE(16),2160);
