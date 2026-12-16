@@ -3,23 +3,23 @@ export const pageHeight = 1440;
 
 export const pageTemplates = {
   classic: {
-    label: "经典白底", paper: "#ffffff", ink: "#242425", accent: "#aeb5bb",
+    label: "经典白底", paper: "#ffffff", ink: "#242425", accent: "#aeb5bb", highlight: "#dce7ef",
     top: 78, bottom: 78, side: 80, fontSize: 36, lineHeight: 1.58, gap: 25,
   },
   warm: {
-    label: "暖纸便签", paper: "#fffcf7", ink: "#665749", accent: "#e8e4db",
+    label: "暖纸便签", paper: "#fffcf7", ink: "#665749", accent: "#e8e4db", highlight: "#f5dfc8",
     top: 128, bottom: 92, side: 104, fontSize: 42, lineHeight: 1.74, gap: 28,
   },
   column: {
-    label: "色块专栏", paper: "#f5f5fa", ink: "#272740", accent: "#292451",
+    label: "色块专栏", paper: "#f5f5fa", ink: "#272740", accent: "#292451", highlight: "#e4dcf6",
     top: 82, bottom: 82, side: 80, fontSize: 37, lineHeight: 1.58, gap: 29,
   },
   grid: {
-    label: "方格手记", paper: "#faf6e9", ink: "#272e25", accent: "#28523e",
+    label: "方格手记", paper: "#faf6e9", ink: "#272e25", accent: "#28523e", highlight: "#dbe8d2",
     top: 91, bottom: 90, side: 88, fontSize: 36, lineHeight: 1.68, gap: 26,
   },
   outline: {
-    label: "章节提纲", paper: "#f4f8fb", ink: "#263849", accent: "#2c617f",
+    label: "章节提纲", paper: "#f4f8fb", ink: "#263849", accent: "#2c617f", highlight: "#d5e8f5",
     top: 82, bottom: 82, side: 84, fontSize: 35, lineHeight: 1.52, gap: 22,
   },
 };
@@ -34,11 +34,12 @@ export function pictureBounds(id: TemplateId) {
 
 const templateCSS = Object.entries(pageTemplates).map(([key, template]) => {
   const page = `.page[data-template="${key}"]`;
-  const { top, bottom, side, paper, ink, accent, fontSize, lineHeight, gap } = template;
+  const { top, bottom, side, paper, ink, accent, highlight, fontSize, lineHeight, gap } = template;
   return `
 ${page}{padding:${top}px ${side}px ${bottom}px;background:${paper};color:${ink};font:${fontSize}px/${lineHeight} ${fontFamily}}
 ${page}>*+*{margin-top:${gap}px}
 ${page} .quoted{border-left-color:${accent}}
+${page} mark{background:${highlight};color:inherit}
 ${page} figure img{max-height:${pageHeight - top - bottom}px}
 `;
 }).join("");
@@ -71,6 +72,7 @@ ${templateCSS}
 .page[data-template="warm"] td,.page[data-template="warm"] th{border-color:#d8cdbf}
 .page[data-template="column"][data-first]>[data-article-title]{
   background:#292451;color:#faf8ff;padding:72px 52px;font-size:78px;line-height:1.16;text-wrap:balance}
+.page[data-template="column"][data-first]>[data-article-title] mark{background:#65578b}
 .page[data-template="column"]>h2{color:#292451;border-bottom:2px solid #c1bdd4;padding-bottom:12px}
 .page[data-template="column"]>h3{color:#454070}
 .page[data-template="grid"]{

@@ -234,6 +234,56 @@ async function main() {
       bitmap.close();
       expect(!document.querySelector(".pp-long-page"), "Long measurement page was not removed");
 
+      const highlightNote = "所以==**增加跑量**　*控制强度* ==，继续。 [链接==内高亮==](https://example.com)";
+      const { blocks: literalBlocks } = plugin.article(document,
+        "\\==转义\\== 和 `a == b`\n\n==未闭合\n\n===保留===\n\n```\n==代码块==\n```", "样本");
+      expect(literalBlocks.every(block => !block.querySelector("mark")), "Literal equals became a highlight");
+      expect(literalBlocks.slice(1).map(block => block.textContent).join("|") ===
+        "==转义== 和 a == b|==未闭合|===保留===|==代码块==\n", "Literal equals changed");
+
+      const highlightPoint = (page, mark) => {
+        const range = document.createRange();
+        range.selectNodeContents(mark.childNodes[1]);
+        const space = range.getBoundingClientRect();
+        const bounds = page.getBoundingClientRect();
+        return [
+          Math.floor((space.left + space.width / 2 - bounds.left) * 2),
+          Math.floor((space.top + space.height / 2 - bounds.top) * 2),
+        ];
+      };
+      const verifyHighlightPixel = async (blob, point, color) => {
+        const bitmap = await createImageBitmap(blob);
+        expect(samplePixel(bitmap, ...point) === color + ",255", "Highlight missing from exported PNG");
+        bitmap.close();
+      };
+      const colors = {
+        classic: "220,231,239", warm: "245,223,200", column: "228,220,246",
+        grid: "219,232,210", outline: "213,232,245",
+      };
+      for (const [id, color] of Object.entries(colors)) {
+        const { blocks } = plugin.article(document, highlightNote, "样本");
+        const [page] = await verify(blocks, id);
+        const mark = page.querySelector("p > mark");
+        expect(page.querySelector("p").textContent === "所以增加跑量　控制强度 ，继续。 链接内高亮", "Highlight delimiters leaked into the page");
+        expect(mark.querySelector("strong").textContent === "增加跑量" && mark.querySelector("em").textContent === "控制强度", "Highlight lost nested formatting");
+        expect(page.querySelector("a > mark").textContent === "内高亮", "Highlight inside a link was not parsed");
+        expect(getComputedStyle(mark).backgroundColor === "rgb(" + color.replaceAll(",", ", ") + ")", "Highlight ignored its template");
+        if (id === "classic" || id === "warm") await verifyHighlightPixel(await plugin.renderPNG(page), highlightPoint(page, mark), color);
+      }
+      const longHighlight = plugin.article(document, "==" + "稳步增加跑量。".repeat(230) + "==", "样本");
+      const highlightedPages = await verify(longHighlight.blocks, "warm");
+      expect(highlightedPages.length > 1 && highlightedPages.every(page => page.querySelector("mark")?.textContent.trim()), "Highlight was lost at a page break");
+
+      document.body.replaceChildren();
+      const longBlocks = plugin.article(document, highlightNote, "样本").blocks;
+      const highlightedLong = plugin.renderLongPNG(document, longBlocks, "warm");
+      const longHighlightPage = document.querySelector(".pp-long-page");
+      const longHeight = longHighlightPage.getBoundingClientRect().height;
+      const point = highlightPoint(longHighlightPage, longHighlightPage.querySelector("p > mark"));
+      const longPNG = await highlightedLong;
+      expect(longPNG.height === Math.ceil(longHeight) * 2, "Long highlight fixture was unexpectedly resized");
+      await verifyHighlightPixel(longPNG.blob, point, colors.warm);
+
       for (const height of [14000, 27000]) {
         const last = filler(24);
         last.style.background = "#d84c2b";

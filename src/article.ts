@@ -2,6 +2,47 @@ import { sanitizeHTMLToDom } from "obsidian";
 import MarkdownIt from "markdown-it";
 
 const md = new MarkdownIt({ html: false });
+
+const highlightMarker = "=".charCodeAt(0);
+md.inline.ruler.before("emphasis", "vault-highlight", (state, silent) => {
+  const { src, pos, posMax } = state;
+  if (silent || state.env?.publicText || pos + 2 > posMax || !src.startsWith("==", pos)) return false;
+  let end = pos + 2;
+  while (end < posMax && src[end] === "=") end++;
+  state.pos = end;
+  if (end !== pos + 2 || src[pos - 1] === "=") {
+    state.pending += src.slice(pos, end);
+    return true;
+  }
+  state.push("text", "", 0).content = "==";
+  state.delimiters.push({
+    marker: highlightMarker,
+    length: 0,
+    token: state.tokens.length - 1,
+    end: -1,
+    open: end < posMax && /\S/u.test(src[end]),
+    close: true, // Allow the space before a closing pair in highlighted notes.
+  });
+  return true;
+});
+
+md.inline.ruler2.before("fragments_join", "vault-highlight", state => {
+  const resolve = (delimiters: typeof state.delimiters) => {
+    for (const opener of delimiters) {
+      if (opener.marker !== highlightMarker || opener.end < 0) continue;
+      const open = state.tokens[opener.token];
+      const close = state.tokens[delimiters[opener.end].token];
+      Object.assign(open, { type: "mark_open", tag: "mark", nesting: 1, markup: "==", content: "" });
+      Object.assign(close, { type: "mark_close", tag: "mark", nesting: -1, markup: "==", content: "" });
+    }
+  };
+  resolve(state.delimiters);
+  for (const meta of state.tokens_meta) {
+    if (meta?.delimiters) resolve(meta.delimiters);
+  }
+  return true;
+});
+
 md.inline.ruler.before("image", "vault-image", (state, silent) => {
   const match = /^!\[\[([^\]\n]+)\]\]/.exec(state.src.slice(state.pos));
   if (!match) return false;
