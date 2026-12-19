@@ -105,7 +105,8 @@ class Preview extends Modal {
     const cache = new Map<string, string>();
     setBusy(true);
     try {
-      const { title, blocks, wordCount } = article(doc, this.source, this.file.basename);
+      const { title, blocks, wordCount, reading } = article(doc, this.source, this.file.basename);
+      workspace.setNoteTitle(title);
       const sources = new Set(blocks.flatMap(block => Array.from(block.querySelectorAll("img"), img => img.dataset.source!)));
       const failures = new Map<string, string>();
       const { width, height } = pictureBounds(defaultTemplate);
@@ -117,8 +118,29 @@ class Preview extends Modal {
         } catch (e) { failures.set(source, message(e)); }
         if (this.closed) return;
       }
+      for (const image of reading.querySelectorAll("img")) {
+        const source = image.dataset.source!;
+        const data = cache.get(source);
+        if (data) {
+          image.src = data;
+          image.alt = source.split("/").pop() || source;
+          image.loading = "lazy";
+          image.decoding = "async";
+          if (image.dataset.width) image.style.width = image.dataset.width + "px";
+        } else {
+          const fallback = doc.createElement("span");
+          fallback.className = "pp-reading-missing";
+          fallback.textContent = "无法读取配图：" + source;
+          image.replaceWith(fallback);
+        }
+      }
+      // A preview link can be selected with the surrounding text without navigating the modal.
+      for (const link of reading.querySelectorAll("a")) link.removeAttribute("href");
+      workspace.setReading(reading);
       if (failures.size) {
-        status.setText("配图读取失败，请修复后重新生成。");
+        const error = "配图读取失败，请修复后重新生成。";
+        status.setText(error);
+        workspace.setLayoutState(false, error);
         const list = workspace.stage.createEl("ul", { cls: "pp-preview-errors" });
         for (const [src, why] of failures) list.createEl("li", { text: src + " · " + why });
         return;
@@ -137,10 +159,11 @@ class Preview extends Modal {
       );
       const render = async () => {
         setBusy(true);
-        workspace.stage.setAttribute("aria-busy", "true");
+        workspace.setLayoutState(true);
         bar.querySelector(".pp-open")?.remove();
         status.setText("正在排版…");
         const nextUrls: string[] = [];
+        let error: string | undefined;
         try {
           const copies = blocks.map(block => doc.importNode(block, true));
           await Promise.all(copies.flatMap(block => Array.from(block.querySelectorAll("img"), async img => {
@@ -173,11 +196,12 @@ class Preview extends Modal {
           nextUrls.forEach(url => URL.revokeObjectURL(url));
           workspace.setImages([], mode === "long");
           this.clearPages();
-          if (!this.closed) status.setText("排版失败：" + message(e));
+          error = "排版失败：" + message(e);
+          if (!this.closed) status.setText(error);
         } finally {
           doc.body.replaceChildren();
           if (!this.closed) {
-            workspace.stage.setAttribute("aria-busy", "false");
+            workspace.setLayoutState(false, error);
             setBusy(false);
           }
         }
@@ -245,7 +269,12 @@ class Preview extends Modal {
       };
       await render();
     } catch (e) {
-      if (!this.closed) status.setText("排版失败：" + message(e));
+      if (!this.closed) {
+        const error = "排版失败：" + message(e);
+        status.setText(error);
+        workspace.setReadingError(error);
+        workspace.setLayoutState(false, error);
+      }
     }
   }
 

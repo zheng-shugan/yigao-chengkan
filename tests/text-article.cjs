@@ -418,7 +418,7 @@ async function verifyCovers(page, dir) {
 }
 
 async function verifyLongImage(page, dir) {
-  await openPicturePreview(page, "# 河岸散步路线与图文记录\n\n- 上游路线\n- 下游路线\n\n> 雨后的小路有积水。\n\n![[一.png]]\n\n"
+  await openPicturePreview(page, "# 河岸散步路线与图文记录\n\n## 路线选择\n\n- ==上游路线==\n- 下游路线\n\n> 雨后的小路有积水。\n\n![[一.png]]\n\n"
     + "沿河往返，记录每一段路的情况。".repeat(120) + "\n\n![蓝](https://example.org/blue.png)\n\n末尾图注");
   const choose = name => page.getByRole("button", {name, exact:true}).click();
   const longMode = page.getByRole("button", {name:"整篇长图", exact:true});
@@ -434,6 +434,13 @@ async function verifyLongImage(page, dir) {
   const cover = page.locator('.pp-preview-image[alt="封面"][src]');
   const coverTitle = page.getByRole("textbox", {name:"封面标题"});
   const longPreview = page.getByRole("img", {name:"文章长图"});
+  const feed = page.getByRole("region", {name:"双列信息流"});
+  const feedImage = feed.getByRole("img", {name:"信息流首图"});
+  const openNote = feed.getByRole("button", {name:"打开笔记详情"});
+  const detail = page.getByRole("region", {name:"笔记详情"});
+  const detailImage = detail.locator("img");
+  const back = detail.getByRole("button", {name:/返回信息流/});
+  const reading = page.getByRole("region", {name:"公众号文章"});
   const ready = () => page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
   await ready();
   assert.equal(await pageMode.getAttribute("aria-pressed"), "true");
@@ -448,6 +455,55 @@ async function verifyLongImage(page, dir) {
   const fit = await largeImage.boundingBox();
   await choose("适合宽度");
   assert.ok((await largeImage.boundingBox()).width > fit.width);
+  const first = await thumbs.getByRole("button", {name:"第 1 页"}).locator("img").getAttribute("src");
+  const second = await largeImage.getAttribute("src");
+  await choose("公众号预览");
+  assert.equal(await stage.isVisible(), false);
+  assert.equal(await reading.getByRole("heading", {level:1}).innerText(), "河岸散步路线与图文记录");
+  assert.equal(await reading.locator("ul > li > mark").innerText(), "上游路线");
+  assert.equal(await reading.locator("blockquote").innerText(), "雨后的小路有积水。");
+  await reading.locator("img").first().evaluate(img => img.decode());
+  assert.ok(await reading.locator("img").first().evaluate(img =>
+    Math.abs(img.width / img.height - img.naturalWidth / img.naturalHeight) < .08));
+  assert.equal(await reading.locator("mark").evaluate(mark => {
+    const range = mark.ownerDocument.createRange();
+    range.selectNodeContents(mark);
+    const selection = mark.ownerDocument.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const text = selection.toString();
+    selection.removeAllRanges();
+    return getComputedStyle(mark).userSelect === "none" ? "" : text;
+  }), "上游路线");
+  assert.ok(await reading.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    const ending = el.querySelector("p:last-child").getBoundingClientRect();
+    return el.scrollTop > 0 && ending.bottom <= el.getBoundingClientRect().bottom;
+  }));
+  await choose("小红书预览");
+  assert.equal(await stage.isVisible(), false);
+  assert.equal(await thumbs.isVisible(), false);
+  assert.equal(await feedImage.getAttribute("src"), first);
+  assert.equal(await feed.locator(".pp-feed-title").innerText(), "河岸散步路线与图文记录");
+  const columns = await feed.locator(".pp-feed-column").evaluateAll(items => items.map(el => el.getBoundingClientRect().left));
+  assert.ok(columns[0] < columns[1]);
+  await openNote.press("Enter");
+  assert.equal(await feed.isVisible(), false);
+  assert.equal(await detailImage.getAttribute("src"), first);
+  await detail.getByRole("button", {name:"下一张"}).click();
+  assert.equal(await detailImage.getAttribute("src"), second);
+  await detail.getByRole("button", {name:"下一张"}).press("ArrowLeft");
+  assert.equal(await detailImage.getAttribute("src"), first);
+  const swipe = {pointerType:"touch", pointerId:1, isPrimary:true, clientY:100};
+  await detailImage.dispatchEvent("pointerdown", {...swipe, clientX:180});
+  await detailImage.dispatchEvent("pointerup", {...swipe, clientX:90});
+  assert.equal(await detailImage.getAttribute("src"), second);
+  await back.click();
+  assert.equal(await feed.isVisible(), true);
+  assert.ok(await openNote.evaluate(el => el === el.ownerDocument.activeElement));
+  await choose("图片预览");
+  assert.equal(await largeImage.getAttribute("alt"), "第 2 页");
+  assert.ok((await largeImage.boundingBox()).width > fit.width);
   await choose("适合窗口");
   await choose("章节提纲");
   await ready();
@@ -458,7 +514,32 @@ async function verifyLongImage(page, dir) {
   await coverToggle.check();
   await coverTitle.fill("独立封面");
   await ready();
-  const coverSrc = await cover.getAttribute("src");
+  const initialCoverSrc = await cover.getAttribute("src");
+  await choose("小红书预览");
+  assert.equal(await feedImage.getAttribute("src"), initialCoverSrc);
+  await coverTitle.fill("");
+  await feed.getByText("请输入封面标题。", {exact:true}).waitFor();
+  assert.equal(await feedImage.count(), 0);
+  assert.equal(await page.getByRole("button", {name:"导出全部"}).isDisabled(), true);
+  await coverTitle.fill("独立封面");
+  await ready();
+  const coverSrc = await feedImage.getAttribute("src");
+  assert.notEqual(coverSrc, initialCoverSrc);
+  await openNote.click();
+  assert.equal(await detailImage.getAttribute("src"), coverSrc);
+  const firstBody = await page.locator('.pp-thumbnails button[aria-label="第 1 页"] img').getAttribute("src");
+  await detail.getByRole("button", {name:"下一张"}).click();
+  assert.equal(await detailImage.getAttribute("src"), firstBody);
+  await detail.getByRole("button", {name:"上一张"}).click();
+  await coverTitle.fill("");
+  await detail.getByText("请输入封面标题。", {exact:true}).waitFor();
+  assert.equal(await detailImage.isVisible(), false);
+  await coverTitle.fill("独立封面");
+  await ready();
+  const latestCoverSrc = await detailImage.getAttribute("src");
+  assert.notEqual(latestCoverSrc, coverSrc);
+  await choose("图片预览");
+  assert.equal(await largeImage.getAttribute("src"), latestCoverSrc);
   await coverTitle.press("ArrowRight");
   assert.equal(await largeImage.getAttribute("alt"), "封面");
   await thumbs.getByRole("button", {name:"第 2 页"}).click();
@@ -482,6 +563,20 @@ async function verifyLongImage(page, dir) {
   assert.equal(png.readUInt32BE(16), 2160);
   assert.ok(png.readUInt32BE(20) > 2880);
   assert.equal(await page.locator(".pp-status").innerText(), "2160 × " + png.readUInt32BE(20) + " px");
+  const longSrc = await longPreview.getAttribute("src");
+  await choose("小红书预览");
+  assert.equal(await feedImage.getAttribute("src"), longSrc);
+  assert.equal(await feed.getByText("长图仅展示顶部 3:4 区域").isVisible(), true);
+  await openNote.click();
+  assert.equal(await detailImage.getAttribute("src"), longSrc);
+  assert.equal(await detail.getByRole("group", {name:"笔记翻图"}).isVisible(), false);
+  await detailImage.evaluate(img => img.decode());
+  assert.ok(await detail.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+  }));
+  await choose("图片预览");
+  assert.ok(await stage.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
 
   await choose("经典白底");
   await ready();
@@ -505,7 +600,7 @@ async function verifyLongImage(page, dir) {
   await coverTab.click();
   assert.equal(await coverToggle.isChecked(), true);
   assert.equal(await coverTitle.inputValue(), "独立封面");
-  assert.equal(await cover.getAttribute("src"), coverSrc);
+  assert.equal(await cover.getAttribute("src"), latestCoverSrc);
 
   // Trigger the height guard without first rendering dozens of ordinary pages.
   await page.evaluate(() => {
@@ -515,7 +610,7 @@ async function verifyLongImage(page, dir) {
     doc.head.append(style);
   });
   await longMode.click();
-  await page.getByText(/文章太长，无法生成清晰的长图/).waitFor();
+  await page.locator(".pp-toolbar .pp-status").filter({hasText:/文章太长，无法生成清晰的长图/}).waitFor();
   assert.equal(await page.getByRole("button", {name:"导出长图"}).isDisabled(), true);
   assert.equal(await longPreview.count(), 0);
   await pageMode.click();
@@ -536,7 +631,16 @@ async function verifyLongImage(page, dir) {
   assert.equal(await templateTab.isVisible(), false);
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "设置");
   assert.equal(await page.getByRole("button", {name:"导出全部"}).isVisible(), true);
-  console.log("预览工作区用例通过：缩略图、键盘翻页、缩放、设置抽屉、长图保存与分页恢复。");
+  await page.setViewportSize({width:390,height:660});
+  await choose("小红书预览");
+  assert.equal(await feedImage.getAttribute("src"), await cover.getAttribute("src"));
+  assert.ok(await feed.evaluate(el => el.scrollWidth === el.clientWidth));
+  await openNote.click();
+  assert.ok(await detailImage.evaluate(img =>
+    img.getBoundingClientRect().bottom <= img.closest(".pp-note-detail").getBoundingClientRect().bottom));
+  await choose("公众号预览");
+  assert.ok(await reading.evaluate(el => el.scrollWidth === el.clientWidth));
+  console.log("预览工作区用例通过：公众号阅读、小红书信息流与详情、图片浏览、长图保存与分页恢复。");
 }
 
 main().catch(e => {console.error(e); process.exitCode = 1;});

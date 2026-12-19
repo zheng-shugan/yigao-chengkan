@@ -1,3 +1,5 @@
+import { NotePreview } from "./note-preview";
+
 type SettingsPanel = "template" | "cover";
 
 let workspaceCount = 0;
@@ -10,6 +12,9 @@ export class PreviewWorkspace {
   private readonly coverTab: HTMLButtonElement;
   private readonly image: HTMLImageElement;
   private readonly coverFeedback: HTMLElement;
+  private readonly note: NotePreview;
+  private readonly reading: HTMLElement;
+  private readonly readingStatus: HTMLElement;
   private readonly zoom: HTMLButtonElement;
   private readonly navigation: HTMLElement;
   private readonly thumbnails: HTMLElement;
@@ -28,6 +33,7 @@ export class PreviewWorkspace {
   private longMode = false;
   private renderedLong = false;
   private fitWidth = false;
+  private layoutMessage?: string = "正在排版…";
 
   constructor(host: HTMLElement, toolbar: HTMLElement) {
     const id = ++workspaceCount;
@@ -39,6 +45,16 @@ export class PreviewWorkspace {
     const workspace = host.createDiv({ cls: "pp-workspace" });
     const viewer = workspace.createDiv({ cls: "pp-viewer" });
     const tools = viewer.createDiv({ cls: "pp-view-tools" });
+    const views = tools.createDiv({ cls: "pp-preview-views", attr: { role: "group", "aria-label": "预览方式" } });
+    const imageView = views.createEl("button", {
+      text: "图片预览", attr: { type: "button", "aria-pressed": "true" },
+    });
+    const readingView = views.createEl("button", {
+      text: "公众号预览", attr: { type: "button", "aria-pressed": "false" },
+    });
+    const noteView = views.createEl("button", {
+      text: "小红书预览", attr: { type: "button", "aria-pressed": "false" },
+    });
     this.zoom = tools.createEl("button", {
       cls: "pp-preview-zoom", text: "适合宽度", attr: { type: "button" },
     });
@@ -50,6 +66,28 @@ export class PreviewWorkspace {
     this.image = this.stage.createEl("img", { cls: "pp-preview-image", attr: { alt: "" } });
     this.image.hidden = true;
     this.coverFeedback = this.stage.createDiv({ cls: "pp-cover-feedback" });
+
+    this.reading = viewer.createDiv({
+      cls: "pp-reading-stage", attr: { role: "region", "aria-label": "公众号文章", tabindex: "0" },
+    });
+    this.reading.hidden = true;
+    this.readingStatus = this.reading.createDiv({
+      cls: "pp-note-status", text: "正在读取笔记…", attr: { role: "status" },
+    });
+    this.note = new NotePreview(viewer);
+
+    const showView = (active: HTMLButtonElement) => {
+      for (const button of [imageView, readingView, noteView]) {
+        button.setAttribute("aria-pressed", String(button === active));
+      }
+      this.stage.hidden = active !== imageView;
+      this.reading.hidden = active !== readingView;
+      this.note.element.hidden = active !== noteView;
+      if (active === noteView) this.note.showFeed();
+      this.zoom.hidden = this.stage.hidden || this.longMode || this.renderedLong;
+      this.refreshNavigation();
+    };
+    for (const button of [imageView, readingView, noteView]) button.onclick = () => showView(button);
 
     const navigation = this.navigation = viewer.createDiv({ cls: "pp-navigation", attr: { role: "group", "aria-label": "分页导航" } });
     const steps = navigation.createDiv({ cls: "pp-page-steps" });
@@ -91,7 +129,7 @@ export class PreviewWorkspace {
         content.hidden = !active;
       }
       panels.scrollTop = 0;
-      if (jumpToCover && this.coverEnabled) this.selectCover();
+      if (jumpToCover && this.coverEnabled && !this.stage.hidden) this.selectCover();
     };
     for (const name of ["template", "cover"] as const) {
       const { tab, content } = sections[name];
@@ -133,6 +171,7 @@ export class PreviewWorkspace {
     this.coverTab.hidden = long;
     if (long) this.showTemplateSettings();
     this.refreshImage();
+    this.refreshNote();
   }
 
   setImages(urls: string[], long: boolean) {
@@ -141,6 +180,7 @@ export class PreviewWorkspace {
     if (!long && urls.length) this.page = Math.min(this.page, urls.length - 1);
     this.buildThumbnails();
     this.refreshImage(true);
+    this.refreshNote();
   }
 
   setCover(enabled: boolean, url?: string, feedback?: string) {
@@ -149,8 +189,8 @@ export class PreviewWorkspace {
     this.coverURL = url;
     this.coverMessage = feedback;
     if (toggled) {
-      if (enabled) this.viewingCover = true;
-      else if (this.viewingCover) {
+      if (enabled && !this.stage.hidden) this.viewingCover = true;
+      if (!enabled && this.viewingCover) {
         this.viewingCover = false;
         this.page = 0;
       }
@@ -159,6 +199,35 @@ export class PreviewWorkspace {
       this.setSource(this.coverButton.querySelector("img")!, url);
     }
     this.refreshImage(toggled);
+    this.refreshNote();
+  }
+
+  setNoteTitle(title: string) {
+    this.note.setTitle(title);
+  }
+
+  setReading(content: DocumentFragment) {
+    this.readingStatus.hidden = true;
+    this.reading.createEl("article", { cls: "pp-reading-paper" }).append(content);
+  }
+
+  setReadingError(error: string) {
+    if (!this.readingStatus.hidden) this.readingStatus.setText(error);
+  }
+
+  setLayoutState(busy: boolean, error?: string) {
+    this.stage.setAttribute("aria-busy", String(busy));
+    this.layoutMessage = busy ? "正在排版…" : error;
+    this.refreshNote();
+  }
+
+  private refreshNote() {
+    const coverFirst = !this.longMode && this.coverEnabled;
+    const feedback = this.layoutMessage ?? (coverFirst ? this.coverMessage : undefined);
+    const ready = !feedback && this.longMode === this.renderedLong && this.urls.length
+      && (!coverFirst || this.coverURL);
+    const urls = ready ? (coverFirst ? [this.coverURL!, ...this.urls] : this.urls) : [];
+    this.note.setImages(urls, this.longMode, feedback ?? (coverFirst ? "封面尚未就绪" : "正在排版…"));
   }
 
   private buildThumbnails() {
@@ -192,7 +261,7 @@ export class PreviewWorkspace {
   private currentButton() { return this.viewingCover ? this.coverButton : this.pageButtons[this.page]; }
 
   private refreshNavigation() {
-    this.navigation.hidden = this.longMode || this.renderedLong || !this.urls.length;
+    this.navigation.hidden = this.stage.hidden || this.longMode || this.renderedLong || !this.urls.length;
     const current = this.currentButton();
     for (const button of this.thumbnails.querySelectorAll("button")) {
       button.setAttribute("aria-current", String(button === current));
@@ -218,7 +287,7 @@ export class PreviewWorkspace {
     this.coverFeedback.setText(this.coverMessage ?? "");
     this.stage.classList.toggle("pp-fit-width", this.renderedLong || this.fitWidth);
     this.zoom.setText(this.fitWidth ? "适合窗口" : "适合宽度");
-    this.zoom.hidden = this.longMode || this.renderedLong;
+    this.zoom.hidden = this.stage.hidden || this.longMode || this.renderedLong;
     this.zoom.disabled = !url;
     if (reset) this.stage.scrollTop = 0;
     this.refreshNavigation();
