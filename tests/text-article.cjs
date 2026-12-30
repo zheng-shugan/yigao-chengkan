@@ -46,6 +46,8 @@ async function main() {
         constructor(app) {
           this.app = app;
           this.modalEl = document.body.createDiv({cls:"modal"});
+          const close = this.modalEl.createDiv({cls:"modal-close-button", text:"×"});
+          close.onclick = () => this.close();
           this.titleEl = this.modalEl.createEl("h2");
           this.contentEl = this.modalEl.createDiv({cls:"modal-content"});
         }
@@ -487,6 +489,16 @@ async function verifyLongImage(page, dir) {
   const ready = () => page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
   await ready();
   assert.equal(await pageMode.getAttribute("aria-pressed"), "true");
+  for (const width of [1400, 881, 761, 620, 390]) {
+    await page.setViewportSize({width, height:800});
+    const close = page.locator(".pp-workspace-modal .modal-close-button");
+    const bounds = await close.boundingBox();
+    const save = await page.locator(".pp-toolbar .mod-cta").boundingBox();
+    assert.ok(save.x + save.width + 16 <= bounds.x || save.y >= bounds.y + bounds.height, "关闭按钮与导出按钮重叠 " + width);
+    await close.click({trial:true});
+    await page.locator(".pp-toolbar .mod-cta").click({trial:true});
+  }
+  await page.setViewportSize({width:1280,height:800});
   await warm.click();
   await ready();
   await thumbs.getByRole("button", {name:"第 2 页"}).click();
