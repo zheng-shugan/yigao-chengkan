@@ -100,9 +100,8 @@ export class PreviewWorkspace {
     this.readingStatus = this.reading.createDiv({
       cls: "pp-note-status", text: "正在读取笔记…", attr: { role: "status" },
     });
-    const metadata = this.reading.createDiv({ cls: "pp-reading-meta" });
-    metadata.createSpan({ text: "公众号预览" });
-    this.metric = metadata.createSpan();
+    this.metric = this.reading.createDiv({ cls: "pp-reading-meta" });
+    this.metric.hidden = true;
     this.note = new NotePreview(viewer);
 
     const showView = (active: HTMLButtonElement) => {
@@ -254,6 +253,10 @@ export class PreviewWorkspace {
     this.refreshNote();
   }
 
+  showReadingWordCount(visible: boolean) {
+    this.metric.hidden = !visible;
+  }
+
   setNoteTitle(title: string, wordCount: number) {
     this.note.setTitle(title);
     this.metric.setText(wordCount.toLocaleString("zh-CN") + " 字");
@@ -295,7 +298,7 @@ export class PreviewWorkspace {
     const paper = this.reading.createEl("article", { cls: "pp-reading-paper" });
     paper.append(content);
     const heading = paper.querySelector("h1");
-    if (heading) heading.after(this.metric.parentElement!);
+    if (heading) heading.after(this.metric);
     this.loadReading = () => {
       for (const img of paper.querySelectorAll("img")) {
         sourceURL(img).then(url => {

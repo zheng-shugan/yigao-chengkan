@@ -8,6 +8,7 @@ export class CoverEditor {
   private url?: string;
   private template = defaultCoverTemplate;
   private readonly fieldset: HTMLFieldSetElement;
+  private readonly readingToggle: HTMLInputElement;
   private readonly toggle: HTMLInputElement;
 
   constructor(
@@ -47,7 +48,7 @@ export class CoverEditor {
     const author = authorLabel.createEl("input", { type: "text", attr: { placeholder: `最多 ${coverAuthorLimit} 个字符` } });
     this.authorField = author;
     const readingLabel = fields.createEl("label", { cls: "pp-cover-reading" });
-    const reading = readingLabel.createEl("input", { type: "checkbox" });
+    const reading = this.readingToggle = readingLabel.createEl("input", { type: "checkbox" });
     readingLabel.createSpan({ text: "显示字数与预计阅读时间" });
     readingLabel.createSpan({ cls: "pp-reading-estimate", attr: { "aria-hidden": "true" },
       text: article.wordCount.toLocaleString("zh-CN") + " 字 · " + Math.ceil(article.wordCount / 400) + " 分钟" });
@@ -201,6 +202,7 @@ export class CoverEditor {
   }
 
   get byline() { return this.authorField.value.trim(); }
+  get showWordCount() { return this.enabled && this.readingToggle.checked; }
   get ready() { return !this.toggle.checked || !!this.blob; }
   get enabled() { return this.toggle.checked; }
   get previewURL() { return this.url; }

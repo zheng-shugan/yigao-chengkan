@@ -323,7 +323,8 @@ button.pp-feed-card:not([aria-disabled="true"]):hover { border-color:var(--inter
 .pp-reading-stage[data-template="grid"] h2 { width:fit-content; border-bottom:3px solid var(--pp-read-accent); }
 .pp-reading-stage[data-template="outline"] h2 { padding-left:10px; border-left:4px solid var(--pp-read-accent); }
 .pp-reading-paper > h1:first-child { margin:0; font-size:21px; font-weight:600; line-height:1.38; text-wrap:balance; }
-.pp-reading-meta { display:flex; gap:12px; color:var(--pp-muted); margin:8px 0 24px; font-size:12px; font-variant-numeric:tabular-nums; }
+.pp-reading-paper > h1:first-child:has(+ .pp-reading-meta[hidden]) { margin-bottom:1em; }
+.pp-reading-meta { color:var(--pp-muted); margin:8px 0 24px; font-size:12px; font-variant-numeric:tabular-nums; }
 .pp-reading-paper :is(h2,h3,h4,h5,h6) { margin:1.6em 0 .48em; }
 .pp-reading-paper :is(h1,h2,h3,h4,h5,h6) + p { margin-top:0; }
 .pp-reading-paper mark { background:var(--pp-read-highlight); padding:1px 3px; color:#18181b; border-radius:2px; }

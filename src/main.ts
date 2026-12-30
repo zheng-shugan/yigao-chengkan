@@ -371,6 +371,7 @@ class Preview extends Modal {
       const cover = this.cover = new CoverEditor(
         workspace.coverSettings, this.contentEl, { title, wordCount }, Array.from(pictures.keys()), pictureURL,
         async file => encodePicture(await preparePicture(file, pageWidth, pageHeight)), feedback => {
+          workspace.showReadingWordCount(cover.showWordCount);
           workspace.setCover(cover.enabled, cover.previewURL, feedback, cover.byline);
           if (mode === "long") return;
           if (this.blobs.length && !busy) status.setText(bodyStatus());
