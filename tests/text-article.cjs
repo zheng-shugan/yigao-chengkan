@@ -712,6 +712,28 @@ async function verifyLongImage(page, dir) {
     img.getBoundingClientRect().bottom <= img.closest(".pp-note-detail").getBoundingClientRect().bottom));
   await choose("公众号预览");
   assert.ok(await reading.evaluate(el => el.scrollWidth === el.clientWidth));
+  await page.setViewportSize({width:1280, height:800});
+  await templateTab.click();
+  await ready();
+  const paper = reading.locator(".pp-reading-paper");
+  const colors = new Set();
+  await reading.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+  for (const label of ["经典白底", "暖纸便签", "色块专栏", "方格手记", "章节提纲"]) {
+    await page.getByRole("button", {name:label}).click();
+    const style = await paper.evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.backgroundColor, css.backgroundImage, getComputedStyle(el.querySelector("h1")).backgroundColor];
+    });
+    colors.add(style[0]);
+    if (label === "色块专栏") assert.equal(style[2], "rgb(30, 42, 74)");
+    if (label === "方格手记") assert.match(style[1], /linear-gradient/);
+    assert.ok(await reading.evaluate(el => el.scrollTop > 0 && el.scrollWidth === el.clientWidth));
+    await ready();
+  }
+  assert.equal(colors.size, 5);
+  await choose("图片预览");
+  await choose("公众号预览");
+  assert.equal(await paper.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(245, 248, 251)");
   console.log("预览工作区用例通过：公众号阅读、小红书信息流与详情、图片浏览、长图保存与分页恢复。");
 }
 

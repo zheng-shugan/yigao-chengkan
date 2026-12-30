@@ -1,3 +1,4 @@
+import { pageTemplates, type TemplateId } from "./layout";
 import { setIcon } from "obsidian";
 import { NotePreview } from "./note-preview";
 
@@ -262,6 +263,32 @@ export class PreviewWorkspace {
     this.note.setAuthor(author);
   }
 
+
+  setReadingTemplate(id: TemplateId) {
+    const stage = this.reading;
+    if (stage.dataset.template === id) return;
+    const paper = stage.querySelector<HTMLElement>(".pp-reading-paper");
+    const top = stage.getBoundingClientRect().top;
+    const anchor = stage.scrollTop > 0 && !stage.hidden && paper
+      ? Array.from(paper.children).find(block => block.getBoundingClientRect().bottom > top)
+      : undefined;
+    const offset = anchor?.getBoundingClientRect().top;
+    const theme = pageTemplates[id];
+    stage.dataset.template = id;
+    const variables = {
+      paper: theme.paper, ink: theme.ink, accent: theme.accent,
+      highlight: theme.highlight, code: theme.codeBg,
+      size: (16 * theme.fontSize / 36) + "px", leading: String(theme.lineHeight),
+      gap: (theme.gap / theme.fontSize) + "em",
+    };
+    for (const [key, value] of Object.entries(variables)) {
+      stage.style.setProperty("--pp-read-" + key, value);
+    }
+    if (anchor && offset !== undefined) {
+      const delta = anchor.getBoundingClientRect().top - offset;
+      stage.scrollTop += delta;
+    }
+  }
 
   setReading(content: DocumentFragment, sourceURL: (image: HTMLImageElement) => Promise<string>) {
     this.readingStatus.hidden = true;

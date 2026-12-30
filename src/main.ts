@@ -183,6 +183,7 @@ class Preview extends Modal {
     const typeInfo = metric("正文版心", "");
     metric("章节亲密比", "3.4 : 1（上松下紧）");
     const updateSpec = () => {
+      workspace.setReadingTemplate(template);
       const body = pageTemplates[template];
       resolution.setText(mode === "long" ? longSize || "正在计算…" : pageWidth * exportScale + " × " + pageHeight * exportScale + " px");
       typeInfo.setText(body.fontSize + " px · 行高 " + body.lineHeight.toFixed(2));

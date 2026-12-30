@@ -297,12 +297,36 @@ button.pp-feed-card:not([aria-disabled="true"]):hover { border-color:var(--inter
   box-shadow:0 18px 42px #0f172414; border-radius:15px;
   background:var(--pp-surface); color:var(--pp-ink); border:1px solid var(--pp-edge);
 }
-.pp-reading-paper { max-width:390px; min-height:min(610px,100%); padding:28px 26px; font-size:16px; line-height:1.84; letter-spacing:.01em; }
+.pp-reading-paper {
+  --read-side:26px;
+  max-width:390px; min-height:min(610px,100%); padding:28px var(--read-side);
+  background:var(--pp-read-paper); color:var(--pp-read-ink); font-size:var(--pp-read-size);
+  line-height:var(--pp-read-leading); letter-spacing:.01em; overflow-anchor:none;
+}
+.pp-reading-paper :is(p,ul,ol,blockquote,pre) { margin-block:var(--pp-read-gap); }
+.pp-reading-paper :is(h1,h2,h3,h4,h5,h6,a) { color:var(--pp-read-accent); }
+.pp-reading-paper :is(pre,code) { background:var(--pp-read-code); color:inherit; }
+.pp-reading-paper > h1:first-child { color:var(--pp-read-ink); }
+.pp-reading-stage[data-template="warm"] .pp-reading-paper {
+  outline:1px solid #e6dccd; outline-offset:-9px;
+}
+.pp-reading-stage[data-template="warm"] h1 { font-family:"Songti SC",SimSun,serif; }
+.pp-reading-stage[data-template="warm"] p + p { margin-top:1.2em; }
+.pp-reading-stage[data-template="column"] .pp-reading-paper > h1:first-child {
+  margin:-28px calc(-1 * var(--read-side)) 0; padding:28px var(--read-side);
+  color:white; background:var(--pp-read-accent);
+}
+.pp-reading-stage[data-template="grid"] .pp-reading-paper {
+  background-image:linear-gradient(#24543c10 1px,transparent 1px),linear-gradient(90deg,#24543c10 1px,transparent 1px);
+  background-size:18px 18px;
+}
+.pp-reading-stage[data-template="grid"] h2 { width:fit-content; border-bottom:3px solid var(--pp-read-accent); }
+.pp-reading-stage[data-template="outline"] h2 { padding-left:10px; border-left:4px solid var(--pp-read-accent); }
 .pp-reading-paper > h1:first-child { margin:0; font-size:21px; font-weight:600; line-height:1.38; text-wrap:balance; }
 .pp-reading-meta { display:flex; gap:12px; color:var(--pp-muted); margin:8px 0 24px; font-size:12px; font-variant-numeric:tabular-nums; }
 .pp-reading-paper :is(h2,h3,h4,h5,h6) { margin:1.6em 0 .48em; }
 .pp-reading-paper :is(h1,h2,h3,h4,h5,h6) + p { margin-top:0; }
-.pp-reading-paper mark { background:#f3dfc4; padding:1px 3px; color:#18181b; border-radius:2px; }
+.pp-reading-paper mark { background:var(--pp-read-highlight); padding:1px 3px; color:#18181b; border-radius:2px; }
 .pp-reading-paper blockquote { margin-inline:0; padding:0 0 0 14px; border-left:3px solid var(--pp-edge); }
 .pp-feed-frame { max-width:374px; padding:14px; }
 .pp-feed-heading { display:flex; justify-content:center; gap:26px; color:var(--pp-muted); font-size:14px; margin:0 0 14px; }
@@ -361,7 +385,7 @@ button.pp-feed-card:not([aria-disabled="true"]):hover { border-color:var(--inter
   .pp-workspace-modal .pp-export-modes button { font-size:12px; height:24px; padding-inline:9px; }
   .pp-view-tools { gap:6px; padding:6px 9px; }
   .pp-stage { padding-inline:10px; }
-  .pp-reading-paper { padding-inline:18px; }
+  .pp-reading-paper { --read-side:18px; }
 }
 @media (max-width:425px) {
   .pp-workspace-modal .pp-preview-views { max-width:100%; }
