@@ -1,3 +1,4 @@
+import { setIcon } from "obsidian";
 import { NotePreview } from "./note-preview";
 
 type SettingsPanel = "template" | "cover";
@@ -21,7 +22,11 @@ export class PreviewWorkspace {
   private readonly thumbnails: HTMLElement;
   private readonly previous: HTMLButtonElement;
   private readonly next: HTMLButtonElement;
-  private readonly count: HTMLElement;
+  private readonly previousPeek: HTMLButtonElement;
+  private readonly nextPeek: HTMLButtonElement;
+  private readonly previousPhoto: HTMLImageElement;
+  private readonly nextPhoto: HTMLImageElement;
+  private readonly metric: HTMLElement;
   private readonly showTemplateSettings: () => void;
   private pageButtons: HTMLButtonElement[] = [];
   private coverButton?: HTMLButtonElement;
@@ -64,8 +69,27 @@ export class PreviewWorkspace {
       this.refreshImage(true);
     };
     this.stage = viewer.createDiv({ cls: "pp-stage", attr: { tabindex: "0", role: "region", "aria-label": "图片预览" } });
+    const peek = (direction: number) => {
+      const back = direction < 0;
+      const control = this.stage.createEl("button", {
+        cls: "pp-peek " + (back ? "pp-peek-left" : "pp-peek-right"),
+        attr: { type: "button", "aria-label": back ? "查看上一页" : "查看下一页" },
+      });
+      const paper = control.createSpan({ cls: "pp-peek-sheet" });
+      const img = paper.createEl("img", { attr: { alt: "", decoding: "async" } });
+      paper.createSpan({ cls: "pp-peek-arrow", text: back ? "‹" : "›" });
+      control.createSpan({ cls: "pp-peek-label" });
+      control.onclick = () => this.step(direction);
+      return { control, img };
+    };
+    const left = peek(-1);
+    this.previousPeek = left.control;
+    this.previousPhoto = left.img;
     this.image = this.stage.createEl("img", { cls: "pp-preview-image", attr: { alt: "" } });
     this.image.hidden = true;
+    const right = peek(1);
+    this.nextPeek = right.control;
+    this.nextPhoto = right.img;
     this.coverFeedback = this.stage.createDiv({ cls: "pp-cover-feedback" });
 
     this.reading = viewer.createDiv({
@@ -75,6 +99,9 @@ export class PreviewWorkspace {
     this.readingStatus = this.reading.createDiv({
       cls: "pp-note-status", text: "正在读取笔记…", attr: { role: "status" },
     });
+    const metadata = this.reading.createDiv({ cls: "pp-reading-meta" });
+    metadata.createSpan({ text: "公众号预览" });
+    this.metric = metadata.createSpan();
     this.note = new NotePreview(viewer);
 
     const showView = (active: HTMLButtonElement) => {
@@ -94,11 +121,18 @@ export class PreviewWorkspace {
     const navigation = this.navigation = viewer.createDiv({ cls: "pp-navigation", attr: { role: "group", "aria-label": "分页导航" } });
     const steps = navigation.createDiv({ cls: "pp-page-steps" });
     this.previous = steps.createEl("button", { text: "‹", attr: { type: "button", "aria-label": "上一页" } });
-    this.count = steps.createSpan({ cls: "pp-page-count" });
+
     this.next = steps.createEl("button", { text: "›", attr: { type: "button", "aria-label": "下一页" } });
     this.thumbnails = navigation.createDiv({ cls: "pp-thumbnails", attr: { role: "group", "aria-label": "页面缩略图" } });
+    steps.insertBefore(this.thumbnails, this.next);
     this.previous.onclick = () => this.step(-1);
     this.next.onclick = () => this.step(1);
+    this.thumbnails.onwheel = event => {
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && this.thumbnails.scrollWidth > this.thumbnails.clientWidth) {
+        this.thumbnails.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }
+    };
     const keyboard = (event: KeyboardEvent) => {
       if (this.longMode || this.renderedLong || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -107,6 +141,20 @@ export class PreviewWorkspace {
       if (this.thumbnails.contains(event.target as Node)) this.currentButton()?.focus({ preventScroll: true });
     };
     this.stage.onkeydown = this.thumbnails.onkeydown = keyboard;
+    let start: { id: number; x: number; y: number } | undefined;
+    this.stage.onpointerdown = event => {
+      if (event.pointerType === "touch" && event.isPrimary && !this.renderedLong) {
+        start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      }
+    };
+    this.stage.onpointercancel = () => { start = undefined; };
+    this.stage.onpointerup = event => {
+      if (event.pointerId !== start?.id) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      start = undefined;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) this.step(dx > 0 ? -1 : 1);
+    };
 
     const settings = workspace.createEl("aside", {
       cls: "pp-settings", attr: { id: settingsId, "aria-label": "导出设置" },
@@ -185,7 +233,8 @@ export class PreviewWorkspace {
     this.refreshNote();
   }
 
-  setCover(enabled: boolean, url?: string, feedback?: string) {
+  setCover(enabled: boolean, url?: string, feedback?: string, author = "") {
+    this.setByline(author);
     const toggled = enabled !== this.coverEnabled;
     this.coverEnabled = enabled;
     this.coverURL = url;
@@ -204,14 +253,22 @@ export class PreviewWorkspace {
     this.refreshNote();
   }
 
-  setNoteTitle(title: string) {
+  setNoteTitle(title: string, wordCount: number) {
     this.note.setTitle(title);
+    this.metric.setText(wordCount.toLocaleString("zh-CN") + " 字");
   }
+
+  setByline(author: string) {
+    this.note.setAuthor(author);
+  }
+
 
   setReading(content: DocumentFragment, sourceURL: (image: HTMLImageElement) => Promise<string>) {
     this.readingStatus.hidden = true;
     const paper = this.reading.createEl("article", { cls: "pp-reading-paper" });
     paper.append(content);
+    const heading = paper.querySelector("h1");
+    if (heading) heading.after(this.metric.parentElement!);
     this.loadReading = () => {
       for (const img of paper.querySelectorAll("img")) {
         sourceURL(img).then(url => {
@@ -259,7 +316,7 @@ export class PreviewWorkspace {
     });
     const preview = thumb.createSpan({ cls: "pp-thumbnail-image" });
     this.setSource(preview.createEl("img", { attr: { alt: "", loading: "lazy", decoding: "async" } }), url);
-    thumb.createSpan({ cls: "pp-thumbnail-label", text: label });
+    thumb.createSpan({ cls: "pp-thumbnail-label", text: label === "封面" ? label : label.split(" ")[1].padStart(2, "0") });
     thumb.onclick = select;
     return thumb;
   }
@@ -281,7 +338,16 @@ export class PreviewWorkspace {
     }
     this.previous.disabled = this.viewingCover || (!this.coverEnabled && this.page === 0);
     this.next.disabled = !this.viewingCover && this.page >= this.urls.length - 1;
-    this.count.setText(this.viewingCover ? "封面" : (this.page + 1) + " / " + this.urls.length);
+    const peeks = !this.navigation.hidden && !this.fitWidth;
+    const previousCover = !this.viewingCover && this.page === 0 && this.coverEnabled;
+    const before = previousCover ? this.coverURL : this.urls[this.page - 1];
+    const after = this.urls[this.viewingCover ? 0 : this.page + 1];
+    this.previousPeek.hidden = !peeks || this.previous.disabled || !before;
+    this.nextPeek.hidden = !peeks || this.next.disabled || !after;
+    this.setSource(this.previousPhoto, this.previousPeek.hidden ? undefined : before);
+    this.setSource(this.nextPhoto, this.nextPeek.hidden ? undefined : after);
+    this.previousPeek.lastElementChild!.setText("上一页 · " + (previousCover ? "封面" : "第 " + this.page + " 页"));
+    this.nextPeek.lastElementChild!.setText("下一页 · 第 " + (this.viewingCover ? 1 : this.page + 2) + " 页");
     if (!this.navigation.hidden && current) {
       const strip = this.thumbnails.getBoundingClientRect();
       const bounds = current.getBoundingClientRect();
@@ -298,8 +364,10 @@ export class PreviewWorkspace {
     this.coverFeedback.hidden = !isCover || !!url || !this.coverMessage;
     this.coverFeedback.setText(this.coverMessage ?? "");
     this.stage.classList.toggle("pp-fit-width", this.renderedLong || this.fitWidth);
+    this.stage.classList.toggle("pp-continuous", this.renderedLong);
     this.zoom.setText(this.fitWidth ? "适合窗口" : "适合宽度");
     this.zoom.hidden = this.stage.hidden || this.longMode || this.renderedLong;
+    setIcon(this.zoom.createSpan({ cls: "pp-zoom-icon" }), this.fitWidth ? "minimize" : "maximize");
     this.zoom.disabled = !url;
     if (reset) this.stage.scrollTop = 0;
     this.refreshNavigation();

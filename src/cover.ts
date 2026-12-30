@@ -11,24 +11,24 @@ interface CoverPalette {
 
 export const coverTemplates = {
   statement: { label: "大字标题", image: false, titleSize: 144, minTitleSize: 80, palettes: [
-    { label: "钴蓝", paper: "#f7f4ea", ink: "#242222", accent: "#243dcc", muted: "#2d3c9e" },
-    { label: "柿红", paper: "#fff0e3", ink: "#392a24", accent: "#b54733", muted: "#8c3b2e" },
-    { label: "松绿", paper: "#edf1e2", ink: "#25352b", accent: "#285b46", muted: "#305b47" },
+    { label: "钴蓝", paper: "#f6f4ee", ink: "#18181b", accent: "#1e3a8a", muted: "#43507a" },
+    { label: "柿红", paper: "#fbf4ec", ink: "#2c1f1a", accent: "#b8402a", muted: "#7c4134" },
+    { label: "松绿", paper: "#f1f4ec", ink: "#1d2b23", accent: "#1f4f3c", muted: "#3c5a4c" },
   ] },
   screenshot: { label: "截图导读", image: true, titleSize: 100, minTitleSize: 66, palettes: [
-    { label: "湖蓝", paper: "#e9f1f6", ink: "#242222", accent: "#12648a", muted: "#355466" },
-    { label: "苔绿", paper: "#e9f0e7", ink: "#243a2d", accent: "#38634d", muted: "#345241" },
-    { label: "雾紫", paper: "#f0edf7", ink: "#302742", accent: "#63518c", muted: "#514367" },
+    { label: "湖蓝", paper: "#edf3f7", ink: "#17232c", accent: "#165d82", muted: "#456173" },
+    { label: "苔绿", paper: "#edf2ec", ink: "#1d2c22", accent: "#2e5c45", muted: "#466152" },
+    { label: "雾紫", paper: "#f2f0f7", ink: "#262036", accent: "#584785", muted: "#5a4f73" },
   ] },
   magazine: { label: "杂志图封", image: true, titleSize: 108, minTitleSize: 68, palettes: [
-    { label: "暖纸", paper: "#f2e6d3", ink: "#35251c", accent: "#9a6650", muted: "#654839", surface: "#3b322b" },
-    { label: "灰蓝", paper: "#e5edf0", ink: "#233842", accent: "#54778a", muted: "#365566", surface: "#273e49" },
-    { label: "茶红", paper: "#f2e3e0", ink: "#452d32", accent: "#955b64", muted: "#6c4149", surface: "#483238" },
+    { label: "暖纸", paper: "#f3eadb", ink: "#2a1f18", accent: "#96684f", muted: "#664d3e", surface: "#383029" },
+    { label: "灰蓝", paper: "#e8eff2", ink: "#1c2f38", accent: "#4d7285", muted: "#415c6b", surface: "#263942" },
+    { label: "茶红", paper: "#f3e7e5", ink: "#382226", accent: "#8c505a", muted: "#694148", surface: "#422c30" },
   ] },
   photo: { label: "全幅照片", image: true, titleSize: 117, minTitleSize: 67, palettes: [
-    { label: "岩灰", paper: "#272829", ink: "#ffffff", accent: "#d6e1eb", muted: "#f0f2f4" },
-    { label: "暮蓝", paper: "#151f40", ink: "#ffffff", accent: "#cbd7ff", muted: "#edf1ff" },
-    { label: "棕影", paper: "#39251c", ink: "#fff9f0", accent: "#ffd8b0", muted: "#fff1e1" },
+    { label: "岩灰", paper: "#1c1f22", ink: "#ffffff", accent: "#d6e1eb", muted: "#e5e9ed" },
+    { label: "暮蓝", paper: "#121b38", ink: "#ffffff", accent: "#cbd7ff", muted: "#e6ecff" },
+    { label: "棕影", paper: "#2e1f17", ink: "#fffaf2", accent: "#ffd8b0", muted: "#f7ead9" },
   ] },
 } satisfies Record<string, {
   label: string; image: boolean; titleSize: number; minTitleSize: number;
@@ -54,24 +54,30 @@ const coverCSS = `
 .cover-meta{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:22px;color:var(--muted);font-size:31px;line-height:1.3}
 .cover-meta span{min-width:0}
 .cover-image{display:block;width:100%;height:100%;min-height:0;object-fit:contain}
-.cover[data-cover="statement"]{grid-template-rows:minmax(0,1fr);padding:88px 96px 380px}
-.cover[data-cover="statement"]::after{content:"";position:absolute;inset:auto 0 0;height:310px;background:var(--accent)}
-.cover[data-cover="statement"] h1{font-weight:800;letter-spacing:-.035em}
+.cover[data-cover="statement"]{grid-template-rows:minmax(0,1fr) 188px;padding:103px 100px 0}
+.cover[data-cover="statement"]::before{content:"DRAFT TO PAGES";position:absolute;inset:99px 100px auto;
+  border-top:6px solid var(--accent);padding-top:27px;font-size:27px;font-weight:650;letter-spacing:.09em;color:var(--muted)}
+.cover[data-cover="statement"]::after{content:"";position:absolute;width:18px;height:18px;top:139px;right:100px;border-radius:50%;background:var(--accent)}
+.cover[data-cover="statement"] .cover-copy{grid-row:1;padding-top:66px}
+.cover[data-cover="statement"] .cover-meta{grid-row:2;margin:0 -100px;background:var(--accent);padding:0 100px;align-items:center;justify-content:space-between;color:white}
+.cover[data-cover="statement"] h1{font-weight:750;letter-spacing:-.02em;line-height:1.18}
 .cover[data-cover="screenshot"]{grid-template-rows:365px minmax(0,1fr);gap:36px;padding:70px 76px 76px}
 .cover[data-cover="screenshot"] .cover-copy{border-top:8px solid var(--accent);padding-top:16px}
 .cover[data-cover="screenshot"] h1{font-weight:750;letter-spacing:-.025em}
 .cover[data-cover="screenshot"] .cover-image{padding:24px;background:#fff;border:2px solid #c9dce7;border-radius:22px}
-.cover[data-cover="magazine"]{grid-template-rows:912px minmax(0,1fr)}
-.cover[data-cover="magazine"] .cover-image{grid-row:1;background:var(--surface)}
-.cover[data-cover="magazine"] .cover-copy{grid-row:2;margin:38px 86px 48px;border-top:2px solid var(--accent);padding-top:18px}
+.cover[data-cover="magazine"]{grid-template-rows:62% minmax(0,1fr)}
+.cover[data-cover="magazine"] .cover-image{grid-row:1;object-fit:cover;background:var(--surface)}
+.cover[data-cover="magazine"] .cover-copy{grid-row:2;margin:38px 86px 48px}
 .cover[data-cover="magazine"] h1{font-family:"Songti SC","Noto Serif CJK SC",SimSun,serif;font-weight:700}
 .cover[data-cover="photo"]{grid-template-rows:minmax(0,1fr) 518px}
 .cover[data-cover="photo"] .cover-image{position:absolute;inset:0;object-fit:cover}
 .cover[data-cover="photo"]::after{content:"";position:absolute;inset:0;
-  background:linear-gradient(180deg,transparent 36%,color-mix(in srgb,var(--paper) 85%,transparent) 64%,var(--paper) 100%)}
+  background:linear-gradient(180deg,transparent 28%,color-mix(in srgb,var(--paper) 68%,transparent) 62%,var(--paper) 100%)}
 .cover[data-cover="photo"] .cover-copy{position:relative;z-index:1;grid-row:2;margin:0 88px 70px;justify-content:end}
 .cover[data-cover="photo"] h1{font-weight:750;letter-spacing:-.025em}
+.cover[data-cover="photo"] .cover-copy::before{content:"";display:block;width:96px;height:6px;margin-bottom:32px;background:var(--accent)}
 .cover[data-cover="photo"] .cover-meta{color:var(--accent)}
+.cover[data-cover="screenshot"] .cover-image{padding:76px 18px 18px;border-color:#0001;border-radius:34px;background:radial-gradient(circle at 41px 36px,#e4e4e7 8px,transparent 9px),radial-gradient(circle at 70px 36px,#e4e4e7 8px,transparent 9px),radial-gradient(circle at 99px 36px,#e4e4e7 8px,transparent 9px),#fff;box-shadow:0 18px 42px #0f172a14}
 `;
 
 export interface CoverContent {
@@ -140,6 +146,11 @@ export async function renderCover(doc: Document, {
     }
     copy.append(meta);
   }
+  if (template === "statement") {
+    const footer = copy.querySelector(".cover-meta") ?? doc.createElement("div");
+    footer.className = "cover-meta";
+    page.append(footer);
+  }
   page.append(copy);
   const photo = doc.createElement("img");
   if (design.image && image) {
@@ -163,7 +174,7 @@ export async function renderCover(doc: Document, {
       heading.style.fontSize = size + "px";
       const bounds = heading.getBoundingClientRect();
       const textBottom = copy.lastElementChild!.getBoundingClientRect().bottom;
-      if (bounds.height <= size * 1.12 * 3 + 1 && bounds.top >= top - 1 && textBottom <= bottom + 1) {
+      if (bounds.height <= parseFloat(doc.defaultView!.getComputedStyle(heading).lineHeight) * 3 + 1 && bounds.top >= top - 1 && textBottom <= bottom + 1) {
         return await renderPNG(page, { css: coverCSS });
       }
     }

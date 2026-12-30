@@ -1,4 +1,4 @@
-import { App, MarkdownView, Modal, Notice, Plugin, TFile, getFrontMatterInfo } from "obsidian";
+import { App, setIcon, MarkdownView, Modal, Notice, Plugin, TFile, getFrontMatterInfo } from "obsidian";
 import { article } from "./article";
 import { attachmentsFolderName, prepareArticleExport } from "./article-export";
 import { defaultTemplate, exportScale, pageHeight, pageTemplates, pageWidth, paginate, pictureBounds, renderLongPNG, renderPNG, sizePicture, TemplateId } from "./layout";
@@ -128,7 +128,13 @@ class Preview extends Modal {
     this.modalEl.classList.add("pp-modal", "pp-workspace-modal");
     this.titleEl.setText(brandName + "（Draft to Pages）");
     const bar = this.contentEl.createDiv({ cls: "pp-toolbar" });
-    const modePicker = bar.createDiv({ cls: "pp-export-modes", attr: { role: "group", "aria-label": "导出模式" } });
+    this.titleEl.classList.add("pp-window-title");
+    const logo = bar.createDiv({ cls: "pp-brand" });
+    const symbol = logo.createSpan({ cls: "pp-brand-icon", attr: { "aria-hidden": "true" } });
+    setIcon(symbol, "files");
+    logo.createSpan({ text: brandName });
+    const middle = bar.createDiv({ cls: "pp-mode-bar" });
+    const modePicker = middle.createDiv({ cls: "pp-export-modes", attr: { role: "group", "aria-label": "导出模式" } });
     const modeButtons = new Map<ExportMode, HTMLButtonElement>();
     for (const mode of Object.keys(exportModes) as ExportMode[]) {
       const control = modePicker.createEl("button", {
@@ -136,13 +142,51 @@ class Preview extends Modal {
       });
       modeButtons.set(mode, control);
     }
-    const status = bar.createDiv({ cls: "pp-status", text: "正在排版…" });
+    const status = middle.createDiv({ cls: "pp-status", text: "正在排版…" });
     status.setAttribute("role", "status");
-    const articleButton = bar.createEl("button", {
+    const actions = bar.createDiv({ cls: "pp-actions" });
+    const theme = actions.createEl("button", {
+      cls: "pp-theme", attr: { type: "button", "aria-label": "切换明暗主题" },
+    });
+    const dark = () => this.modalEl.dataset.appearance
+      ? this.modalEl.dataset.appearance === "dark"
+      : this.modalEl.ownerDocument.body.classList.contains("theme-dark");
+    const showTheme = () => {
+      setIcon(theme, dark() ? "sun" : "moon");
+      theme.setAttribute("aria-pressed", String(dark()));
+      theme.title = dark() ? "切换到浅色" : "切换到深色";
+    };
+    showTheme();
+    theme.onclick = () => {
+      this.modalEl.dataset.appearance = dark() ? "light" : "dark";
+      showTheme();
+    };
+    const articleButton = actions.createEl("button", {
       cls: "pp-export-article", text: "导出文章", attr: { type: "button" },
     });
-    const button = bar.createEl("button", { cls: "mod-cta", text: "导出全部" });
-    const workspace = new PreviewWorkspace(this.contentEl, bar);
+    const button = actions.createEl("button", { cls: "mod-cta", attr: { type: "button" } });
+    const iconButton = (control: HTMLButtonElement, icon: string, label: string) => {
+      control.replaceChildren();
+      setIcon(control.createSpan({ attr: { "aria-hidden": "true" } }), icon);
+      control.createSpan({ text: label });
+    };
+    iconButton(articleButton, "file-text", "导出文章");
+    iconButton(button, "download", "导出全部");
+    const workspace = new PreviewWorkspace(this.contentEl, actions);
+    const spec = workspace.templates.createDiv({ cls: "pp-spec" });
+    const metric = (label: string, value: string) => {
+      const row = spec.createDiv();
+      row.createSpan({ text: label });
+      return row.createSpan({ text: value });
+    };
+    const resolution = metric("输出规格", "");
+    const typeInfo = metric("正文版心", "");
+    metric("章节亲密比", "3.4 : 1（上松下紧）");
+    const updateSpec = () => {
+      const body = pageTemplates[template];
+      resolution.setText(mode === "long" ? longSize || "正在计算…" : pageWidth * exportScale + " × " + pageHeight * exportScale + " px");
+      typeInfo.setText(body.fontSize + " px · 行高 " + body.lineHeight.toFixed(2));
+    };
     const picker = workspace.templates.createDiv({ cls: "pp-templates", attr: { role: "group", "aria-label": "正文模板" } });
     const cards = new Map<TemplateId, HTMLButtonElement>();
     for (const id of Object.keys(pageTemplates) as TemplateId[]) {
@@ -170,9 +214,10 @@ class Preview extends Modal {
     let template = defaultTemplate;
     let mode: ExportMode = "pages";
     let longSize = "";
+    updateSpec();
     const showOpenFolder = (target: string, revealFile: boolean) => {
       bar.querySelector(".pp-open")?.remove();
-      const open = bar.createEl("button", { cls: "pp-open", text: "打开文件夹", attr: { type: "button" } });
+      const open = actions.createEl("button", { cls: "pp-open", text: "打开文件夹", attr: { type: "button" } });
       open.onclick = async () => {
         if (revealFile) {
           require("electron").shell.showItemInFolder(target);
@@ -234,7 +279,7 @@ class Preview extends Modal {
     try {
       const bodySource = this.source.slice(getFrontMatterInfo(this.source).contentStart);
       const { title, blocks, wordCount, reading } = article(doc, bodySource, this.file.basename);
-      workspace.setNoteTitle(title);
+      workspace.setNoteTitle(title, wordCount);
       const sources = new Set(blocks.flatMap(block =>
         Array.from(block.querySelectorAll("img"), img => img.dataset.source!)));
       const signature = revision(this.app, this.file, sources);
@@ -325,16 +370,18 @@ class Preview extends Modal {
       const cover = this.cover = new CoverEditor(
         workspace.coverSettings, this.contentEl, { title, wordCount }, Array.from(pictures.keys()), pictureURL,
         async file => encodePicture(await preparePicture(file, pageWidth, pageHeight)), feedback => {
-          workspace.setCover(cover.enabled, cover.previewURL, feedback);
+          workspace.setCover(cover.enabled, cover.previewURL, feedback, cover.byline);
           if (mode === "long") return;
+          if (this.blobs.length && !busy) status.setText(bodyStatus());
           const open = bar.querySelector(".pp-open");
           if (open) {
             open.remove();
-            status.setText("共 " + this.blobs.length + " 页正文");
+            status.setText(bodyStatus());
           }
           refreshExport();
         },
       );
+      const bodyStatus = () => (cover.enabled ? "封面 + " : "共 ") + this.blobs.length + " 页正文";
       const generate = async (cached?: BodyImages) => {
         const layoutStart = performance.now();
         const copies = blocks.map(block => doc.importNode(block, true));
@@ -398,7 +445,8 @@ class Preview extends Modal {
           this.urls = nextUrls;
           this.blobs = blobs;
           if (signature && canReuse) this.reusable = signature;
-          status.setText(mode === "long" ? longSize : "共 " + blobs.length + " 页正文");
+          updateSpec();
+          status.setText(mode === "long" ? longSize : bodyStatus());
         } catch (e) {
           nextUrls.forEach(url => URL.revokeObjectURL(url));
           workspace.setImages([], mode === "long");
@@ -417,6 +465,7 @@ class Preview extends Modal {
         card.onclick = () => {
           if (busy || (id === template && this.blobs.length)) return;
           template = id;
+          updateSpec();
           for (const [key, option] of cards) option.setAttribute("aria-pressed", String(key === id));
           void render();
         };
@@ -425,8 +474,10 @@ class Preview extends Modal {
         control.onclick = () => {
           if (busy || id === mode) return;
           mode = id;
+          if (mode === "long") longSize = "";
+          updateSpec();
           workspace.setMode(id === "long");
-          button.setText(id === "long" ? "导出长图" : "导出全部");
+          iconButton(button, "download", id === "long" ? "导出长图" : "导出全部");
           for (const [key, option] of modeButtons) option.setAttribute("aria-pressed", String(key === id));
           void render();
         };

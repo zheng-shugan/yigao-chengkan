@@ -3,24 +3,24 @@ export const pageHeight = 1440;
 
 export const pageTemplates = {
   classic: {
-    label: "经典白底", paper: "#ffffff", ink: "#242425", accent: "#aeb5bb", highlight: "#dce7ef",
-    top: 78, bottom: 78, side: 80, fontSize: 36, lineHeight: 1.58, gap: 25,
+    label: "经典白底", paper: "#ffffff", ink: "#18181b", accent: "#3f3f46", highlight: "#dfeef8", codeBg: "#f4f4f5",
+    top: 78, bottom: 78, side: 80, fontSize: 36, lineHeight: 1.72, gap: 25,
   },
   warm: {
-    label: "暖纸便签", paper: "#fffcf7", ink: "#665749", accent: "#e8e4db", highlight: "#f5dfc8",
-    top: 128, bottom: 92, side: 104, fontSize: 42, lineHeight: 1.74, gap: 28,
+    label: "暖纸便签", paper: "#faf6ef", ink: "#332a22", accent: "#9e7e5c", highlight: "#f3dfc4", codeBg: "#f0e9dd",
+    top: 128, bottom: 92, side: 104, fontSize: 38, lineHeight: 1.80, gap: 28,
   },
   column: {
-    label: "色块专栏", paper: "#f5f5fa", ink: "#272740", accent: "#292451", highlight: "#e4dcf6",
-    top: 82, bottom: 82, side: 80, fontSize: 37, lineHeight: 1.58, gap: 29,
+    label: "色块专栏", paper: "#f6f6f4", ink: "#1a1d24", accent: "#1e2a4a", highlight: "#dde4f5", codeBg: "#eaedf4",
+    top: 82, bottom: 82, side: 80, fontSize: 36, lineHeight: 1.70, gap: 29,
   },
   grid: {
-    label: "方格手记", paper: "#faf6e9", ink: "#272e25", accent: "#28523e", highlight: "#dbe8d2",
-    top: 91, bottom: 90, side: 88, fontSize: 36, lineHeight: 1.68, gap: 26,
+    label: "方格手记", paper: "#f9f6ec", ink: "#1f2b24", accent: "#24543c", highlight: "#d8ead8", codeBg: "#eeeae0",
+    top: 91, bottom: 90, side: 88, fontSize: 36, lineHeight: 1.74, gap: 26,
   },
   outline: {
-    label: "章节提纲", paper: "#f4f8fb", ink: "#263849", accent: "#2c617f", highlight: "#d5e8f5",
-    top: 82, bottom: 82, side: 84, fontSize: 35, lineHeight: 1.52, gap: 22,
+    label: "章节提纲", paper: "#f5f8fb", ink: "#1c2d3d", accent: "#1f5f8b", highlight: "#d4e9f7", codeBg: "#e7f0f7",
+    top: 82, bottom: 82, side: 84, fontSize: 35, lineHeight: 1.66, gap: 22,
   },
 };
 export type TemplateId = keyof typeof pageTemplates;
@@ -34,7 +34,7 @@ export function pictureBounds(id: TemplateId) {
 
 const templateCSS = Object.entries(pageTemplates).map(([key, template]) => {
   const page = `.page[data-template="${key}"]`;
-  const { top, bottom, side, paper, ink, accent, highlight, fontSize, lineHeight, gap } = template;
+  const { top, bottom, side, paper, ink, accent, highlight, codeBg, fontSize, lineHeight, gap } = template;
   return `
 ${page}{padding:${top}px ${side}px ${bottom}px;background:${paper};color:${ink};font:${fontSize}px/${lineHeight} ${fontFamily}}
 ${page}>*+*{margin-top:${gap}px}
@@ -51,41 +51,45 @@ body{margin:0}
 .page.pp-long-page{height:auto}
 .page>*{position:relative;margin:0}
 h1,h2,h3,h4,h5,h6{line-height:1.3;font-weight:700}
-h1{font-size:62px}h2{font-size:49px}h3{font-size:43px}h4{font-size:39px}h5{font-size:37px}h6{font-size:36px}
+h1{font-size:62px;line-height:1.24;text-wrap:balance;letter-spacing:-.01em}h2{font-size:49px}h3{font-size:43px}h4{font-size:39px}h5{font-size:37px}h6{font-size:36px}
 a{color:#244e65;text-decoration:underline}
 .quoted{border-left:5px solid;padding-left:25px;color:#49515a}
 [data-marker]::before{content:attr(data-marker);position:absolute;right:calc(100% + 8px);top:0}
-pre,code{font-family:ui-monospace,monospace;font-size:.9em;background:#f2f3f4;white-space:pre-wrap}
+pre,code{font-family:ui-monospace,monospace;font-size:.86em;background:#f2f3f4;white-space:pre-wrap}
 figure img{display:block;max-width:100%;height:auto;margin:auto}
 hr{height:2px;border:0;background:#d0d0d0}
 table{border-collapse:collapse;width:100%;font-size:30px}td,th{border:1px solid #bbb;padding:6px}
 ${templateCSS}
-.page[data-template="warm"]{position:relative}
-.page[data-template="warm"]::before{content:"";position:absolute;inset:48px 34px;border:5px double ${pageTemplates.warm.accent};pointer-events:none}
-.page[data-template="warm"]>h1{font-size:52px;color:#625241}
-.page[data-template="warm"]>[data-article-title]+[data-prose]{margin-top:96px}
-.page[data-template="warm"]>[data-prose]+[data-prose]{margin-top:82px}
+.page{position:relative;text-autospace:normal;font-kerning:normal}
+.page .quoted{color:#52525b;border-left-color:#a1a1aa;padding-block:5px}
+.page[data-template="warm"]::before{content:"";position:absolute;inset:48px 34px;border:2px solid #e6dccd;pointer-events:none}
+.page[data-template="warm"]>h1{font:700 54px/1.24 "Songti SC","Noto Serif CJK SC",SimSun,serif;color:#2a2018}
+.page[data-template="warm"]>[data-article-title]+[data-prose]{margin-top:52px}
+.page[data-template="warm"]>[data-prose]+[data-prose]{margin-top:40px}
 .page[data-template="warm"] a{color:#71533d}
-.page[data-template="warm"] .quoted{color:inherit;border-left-color:#cbbbab}
-.page[data-template="warm"] pre,.page[data-template="warm"] code{background:#f4eee4}
-.page[data-template="warm"] hr{background:#e8e4db}
-.page[data-template="warm"] td,.page[data-template="warm"] th{border-color:#d8cdbf}
+.page[data-template="warm"] .quoted{color:#665341;border-left-color:#c4ae92}
+.page[data-template="warm"] :is(h2,h3){color:#5c4632}
+.page[data-template="warm"] :is(td,th){border-color:#e6dccd}
 .page[data-template="column"][data-first]>[data-article-title]{
-  background:#292451;color:#faf8ff;padding:72px 52px;font-size:78px;line-height:1.16;text-wrap:balance}
-.page[data-template="column"][data-first]>[data-article-title] mark{background:#65578b}
-.page[data-template="column"]>h2{color:#292451;border-bottom:2px solid #c1bdd4;padding-bottom:12px}
-.page[data-template="column"]>h3{color:#454070}
+  background:#1e2a4a;color:#fafaf9;padding:68px 72px;font-size:64px;line-height:1.24;
+  margin:-\${pageTemplates.column.top}px -\${pageTemplates.column.side}px 0}
+.page[data-template="column"][data-first]>[data-article-title] mark{background:#45577d}
+.page[data-template="column"]:not([data-first])::before{
+  content:"";position:absolute;inset:0 0 auto;height:15px;background:#1e2a4a}
+.page[data-template="column"]>h2{color:#1e2a4a}
+.page[data-template="column"] .quoted{background:#eceef4;color:#36415c;border-left-color:#1e2a4a}
 .page[data-template="grid"]{
-  background-image:linear-gradient(#bdad882b 1px,transparent 1px),linear-gradient(90deg,#bdad882b 1px,transparent 1px);
-  background-size:38px 38px;background-position:center top}
-.page[data-template="grid"]>h1{color:#234634;font-family:"Songti SC","Noto Serif CJK SC",SimSun,serif}
-.page[data-template="grid"]>h2{color:#234634;background:#e0e9d4;padding:9px 17px}
-.page[data-template="grid"]>h3{color:#28523e}
-.page[data-template="outline"]>h1{color:#294c64;font-size:66px}
-.page[data-template="outline"]>h2{border-left:7px solid #2c617f;padding-left:18px;color:#234c67}
+  background-image:linear-gradient(#9a907626 1px,transparent 1px),linear-gradient(90deg,#9a907626 1px,transparent 1px);
+  background-size:46px 46px;background-position:center top}
+.page[data-template="grid"]>h1{color:#1a3f2d;font-family:"Songti SC","Noto Serif CJK SC",SimSun,serif}
+.page[data-template="grid"]>h2{width:fit-content;max-width:100%;color:#1a3f2d;border-bottom:5px solid #24543c;padding-bottom:7px}
+.page[data-template="grid"] .quoted{background:rgba(36,84,60,.06);color:#314c3e;border-left-color:#24543c}
+.page[data-template="outline"]>h1{color:#14334a;font-size:66px}
+.page[data-template="outline"]>h2{border-left:7px solid #1f5f8b;padding-left:24px;color:#18496b}
 .page[data-template="outline"]>h3{font-size:39px;color:#385e77}
-.page[data-template="outline"] .quoted{background:#e7f0f6;color:#36536a}
-.page[data-template="outline"] [data-marker]::before{color:#2c617f;font-weight:650}
+.page[data-template="outline"] .quoted{background:#eaf2f8;color:#2c4a63;border-left-color:#1f5f8b}
+.page[data-template="outline"] [data-marker]::before{color:#1f5f8b;font-weight:650}
+.page:is([data-template="grid"],[data-template="column"],[data-template="outline"]) .quoted{padding:20px 30px;border-radius:8px}
 `;
 
 export type PreparedPicture = HTMLCanvasElement | HTMLImageElement;

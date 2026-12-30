@@ -16,6 +16,7 @@ export class NotePreview {
   private readonly previous: HTMLButtonElement;
   private readonly next: HTMLButtonElement;
   private readonly count: HTMLElement;
+  private readonly byline: HTMLElement;
   private index = 0;
   private urls: string[] = [];
   private long = false;
@@ -28,6 +29,8 @@ export class NotePreview {
       cls: "pp-feed", attr: { role: "region", "aria-label": "双列信息流", tabindex: "0" },
     });
     const frame = this.feed.createDiv({ cls: "pp-feed-frame" });
+    const top = frame.createDiv({ cls: "pp-feed-heading", attr: { "aria-hidden": "true" } });
+    for (const label of ["关注", "发现", "附近"]) top.createSpan({ text: label });
     const grid = frame.createDiv({ cls: "pp-feed-grid" });
     const left = grid.createDiv({ cls: "pp-feed-column" });
     const card = this.card = left.createEl("button", {
@@ -38,6 +41,8 @@ export class NotePreview {
     this.feedImage.hidden = true;
     this.status = media.createSpan({ cls: "pp-feed-status", text: "正在排版…" });
     this.feedTitle = card.createSpan({ cls: "pp-feed-title" });
+    this.byline = card.createSpan({ cls: "pp-feed-byline" });
+    this.setAuthor("");
     left.createDiv({ cls: "pp-feed-placeholder", attr: { "aria-hidden": "true" } });
     const right = grid.createDiv({ cls: "pp-feed-column", attr: { "aria-hidden": "true" } });
     right.createDiv({ cls: "pp-feed-placeholder pp-feed-placeholder-short" });
@@ -54,10 +59,10 @@ export class NotePreview {
     this.previous = this.controls.createEl("button", { text: "‹", attr: { type: "button", "aria-label": "上一张" } });
     this.count = this.controls.createSpan({ attr: { "aria-live": "polite" } });
     this.next = this.controls.createEl("button", { text: "›", attr: { type: "button", "aria-label": "下一张" } });
-    this.detailTitle = paper.createEl("h2", { cls: "pp-note-title" });
     this.detailStatus = paper.createDiv({ cls: "pp-note-status", attr: { role: "status" } });
     this.detailMedia = paper.createDiv({ cls: "pp-note-media" });
     this.detailImage = this.detailMedia.createEl("img", { attr: { draggable: "false", alt: "" } });
+    this.detailTitle = paper.createEl("h2", { cls: "pp-note-title" });
     this.previous.onclick = () => this.step(-1);
     this.next.onclick = () => this.step(1);
     this.detail.onkeydown = event => {
@@ -98,6 +103,10 @@ export class NotePreview {
     this.feed.hidden = false;
     this.detail.hidden = true;
     this.refreshFeed();
+  }
+
+  setAuthor(name: string) {
+    this.byline.setText(name || "作者");
   }
 
   setTitle(title: string) {

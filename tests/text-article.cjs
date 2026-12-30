@@ -79,7 +79,7 @@ async function main() {
       window.localImage = imageBytes("iVBORw0KGgoAAAANSUhEUgAAAKAAAAAyAQMAAADhr0ImAAAAA1BMVEX/OBgdES2aAAAAEklEQVR4nGNgGAWjYBSMAnQAAAQaAAFzaGVZAAAAAElFTkSuQmCC");
       window.remoteImage = imageBytes("iVBORw0KGgoAAAANSUhEUgAAAEYAAABkAQMAAAABhNT6AAAAA1BMVEUgYP/XyP8QAAAAEUlEQVR4nGNgGAWjYBQMdwAAA+gAAbOm00YAAAAASUVORK5CYII=");
       const modules = {
-        obsidian: {Plugin, Modal, MarkdownView, TFile, Notice, getFrontMatterInfo: s => ({contentStart: s.match(/^---\n[\s\S]*?\n---\n/)?.[0].length || 0}),
+        obsidian: {setIcon: (el, icon) => { el.dataset.icon = icon; }, Plugin, Modal, MarkdownView, TFile, Notice, getFrontMatterInfo: s => ({contentStart: s.match(/^---\n[\s\S]*?\n---\n/)?.[0].length || 0}),
           sanitizeHTMLToDom: html => document.createRange().createContextualFragment(html),
           requestUrl: async url => {
             if (url !== "https://example.org/blue.png") throw Error("下载失败");
@@ -472,7 +472,7 @@ async function verifyLongImage(page, dir) {
   const coverThumb = page.getByRole("button", {name:"封面", exact:true});
   const thumbs = page.getByRole("group", {name:"页面缩略图"});
   const stage = page.getByRole("region", {name:"图片预览"});
-  const largeImage = stage.locator("img");
+  const largeImage = stage.locator(".pp-preview-image");
   const coverToggle = page.getByRole("checkbox", {name:"添加封面"});
   const cover = page.locator('.pp-preview-image[alt="封面"][src]');
   const coverTitle = page.getByRole("textbox", {name:"封面标题"});
@@ -491,9 +491,15 @@ async function verifyLongImage(page, dir) {
   await ready();
   await thumbs.getByRole("button", {name:"第 2 页"}).click();
   assert.equal(await largeImage.getAttribute("alt"), "第 2 页");
+  assert.equal(await stage.locator(".pp-peek-left img").getAttribute("src"),
+    await thumbs.locator("img").first().getAttribute("src"));
+  await stage.locator(".pp-peek-left").click();
+  assert.equal(await largeImage.getAttribute("alt"), "第 1 页");
+  await stage.locator(".pp-peek-right").click();
+  assert.equal(await largeImage.getAttribute("alt"), "第 2 页");
   await stage.press("ArrowLeft");
   assert.equal(await largeImage.getAttribute("alt"), "第 1 页");
-  await page.getByRole("button", {name:"下一页"}).click();
+  await page.getByRole("button", {name:"下一页", exact:true}).click();
   assert.equal(await largeImage.getAttribute("alt"), "第 2 页");
   const fit = await largeImage.boundingBox();
   await choose("适合宽度");

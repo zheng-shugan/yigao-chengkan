@@ -1,6 +1,7 @@
 import { coverAuthorLimit, CoverContent, CoverCrop, CoverPaletteIndex, coverTemplates, CoverTemplateId, defaultCoverTemplate, renderCover } from "./cover";
 
 export class CoverEditor {
+  private readonly authorField: HTMLInputElement;
   private revision = 0;
   private timer?: number;
   private blob?: Blob;
@@ -27,6 +28,10 @@ export class CoverEditor {
       const card = picker.createEl("button", {
         cls: "pp-template", attr: { type: "button", "aria-pressed": String(id === this.template) },
       });
+      const scheme = coverTemplates[id].palettes[0];
+      card.style.setProperty("--pp-card-paper", scheme.paper);
+      card.style.setProperty("--pp-card-ink", scheme.ink);
+      card.style.setProperty("--pp-card-accent", scheme.accent);
       const sample = card.createSpan({ cls: "pp-cover-sample", attr: { "aria-hidden": "true", "data-cover": id } });
       sample.createSpan();
       card.createSpan({ text: coverTemplates[id].label });
@@ -40,9 +45,12 @@ export class CoverEditor {
     const subtitle = subtitleLabel.createEl("textarea", { attr: { rows: "2" } });
     const authorLabel = fields.createEl("label", { text: "作者（可选）" });
     const author = authorLabel.createEl("input", { type: "text", attr: { placeholder: `最多 ${coverAuthorLimit} 个字符` } });
+    this.authorField = author;
     const readingLabel = fields.createEl("label", { cls: "pp-cover-reading" });
     const reading = readingLabel.createEl("input", { type: "checkbox" });
     readingLabel.createSpan({ text: "显示字数与预计阅读时间" });
+    readingLabel.createSpan({ cls: "pp-reading-estimate", attr: { "aria-hidden": "true" },
+      text: article.wordCount.toLocaleString("zh-CN") + " 字 · " + Math.ceil(article.wordCount / 400) + " 分钟" });
     const palettePicker = controls.createDiv({ cls: "pp-cover-palettes", attr: { role: "group", "aria-label": "封面配色" } });
     const selectedPalettes = new Map<CoverTemplateId, CoverPaletteIndex>();
     const imageControls = controls.createDiv({ cls: "pp-cover-images" });
@@ -131,6 +139,11 @@ export class CoverEditor {
 
     const renderPalettes = () => {
       palettePicker.replaceChildren();
+      const palette = coverTemplates[this.template].palettes[selectedPalettes.get(this.template) ?? 0];
+      const current = cards.get(this.template)!;
+      current.style.setProperty("--pp-card-paper", palette.paper);
+      current.style.setProperty("--pp-card-ink", palette.ink);
+      current.style.setProperty("--pp-card-accent", palette.accent);
       palettePicker.createSpan({ text: "配色" });
       const selected = selectedPalettes.get(this.template) ?? 0;
       for (const index of [0, 1, 2] as const) {
@@ -144,12 +157,16 @@ export class CoverEditor {
         swatch.onclick = () => {
           if (swatch.getAttribute("aria-pressed") === "true") return;
           selectedPalettes.set(this.template, index);
+          const picked = cards.get(this.template)!;
+          picked.style.setProperty("--pp-card-paper", paper);
+          picked.style.setProperty("--pp-card-accent", accent);
           palettePicker.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
           swatch.setAttribute("aria-pressed", "true");
           update();
         };
       }
     };
+    controls.insertBefore(palettePicker, fields);
     renderPalettes();
 
     enabled.onchange = () => {
@@ -183,6 +200,7 @@ export class CoverEditor {
     };
   }
 
+  get byline() { return this.authorField.value.trim(); }
   get ready() { return !this.toggle.checked || !!this.blob; }
   get enabled() { return this.toggle.checked; }
   get previewURL() { return this.url; }

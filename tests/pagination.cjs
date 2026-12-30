@@ -93,7 +93,7 @@ async function main() {
         for (const img of page.querySelectorAll("figure img")) {
           const box = img.getBoundingClientRect();
           expect(Math.abs(box.width / box.height - 2) < .01, "Placeholder lost aspect ratio");
-          for (const [part, color] of [[.15,"255,0,0,255"],[.5,"255,252,247,255"],[.85,"0,0,255,255"]]) {
+          for (const [part, color] of [[.15,"255,0,0,255"],[.5,"250,246,239,255"],[.85,"0,0,255,255"]]) {
             const x = Math.round((box.left - origin.left + box.width * part) * 2);
             const y = Math.round((box.top - origin.top + box.height / 2) * 2);
             ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
@@ -180,12 +180,12 @@ async function main() {
       const warm = await verify(blocks, "warm");
       expect(warm.length === 2, "Warm note should span two pages");
       const [warmTitle, firstPara, secondPara] = warm[0].children;
-      expect(getComputedStyle(warmTitle).fontSize === "52px", "Warm title sizing changed");
-      expect(getComputedStyle(warmTitle).color === "rgb(98, 82, 65)", "Warm title color changed");
-      expect(getComputedStyle(firstPara).fontSize === "42px", "Warm body sizing changed");
-      expect(getComputedStyle(firstPara).color === "rgb(102, 87, 73)", "Warm body color changed");
-      expect(firstPara.getBoundingClientRect().top - warmTitle.getBoundingClientRect().bottom === 96, "Warm title gap changed");
-      expect(secondPara.getBoundingClientRect().top - firstPara.getBoundingClientRect().bottom === 82, "Warm prose gap changed");
+      expect(getComputedStyle(warmTitle).fontSize === "54px", "Warm title sizing changed");
+      expect(getComputedStyle(warmTitle).color === "rgb(42, 32, 24)", "Warm title color changed");
+      expect(getComputedStyle(firstPara).fontSize === "38px", "Warm body sizing changed");
+      expect(getComputedStyle(firstPara).color === "rgb(51, 42, 34)", "Warm body color changed");
+      expect(firstPara.getBoundingClientRect().top - warmTitle.getBoundingClientRect().bottom === 52, "Warm title gap changed");
+      expect(secondPara.getBoundingClientRect().top - firstPara.getBoundingClientRect().bottom === 40, "Warm prose gap changed");
       for (const page of warm) {
         const blob = await plugin.renderPNG(page);
         const bitmap = await createImageBitmap(blob);
@@ -196,10 +196,10 @@ async function main() {
         pixel.drawImage(bitmap, 0, 0);
         expect(bitmap.width === 2160 && bitmap.height === 2880, "Warm PNG dimensions changed");
         const colorAt = (x, y) => [...pixel.getImageData(x, y, 1, 1).data].join();
-        const frame = "232,228,219,255";
-        expect(colorAt(0, 0) === "255,252,247,255", "Warm paper missing from PNG");
+        const frame = "230,220,205,255";
+        expect(colorAt(0, 0) === "250,246,239,255", "Warm paper missing from PNG");
         const top = Array.from({length: 10}, (_, i) => colorAt(200, 96 + i) === frame);
-        expect(top.filter((painted, i) => painted && !top[i - 1]).length === 2, "Warm double rule missing from PNG");
+        expect(top.filter((painted, i) => painted && !top[i - 1]).length === 1, "Warm single rule missing from PNG");
         expect(colorAt(68, 190) === frame && colorAt(2091, 190) === frame && colorAt(200, 2783) === frame, "Warm frame is incomplete");
         bitmap.close();
         shots.push(await blob.arrayBuffer());
@@ -235,11 +235,11 @@ async function main() {
           expect(items[1].getBoundingClientRect().top - items[0].getBoundingClientRect().bottom === 28, "Warm list gap changed");
           expect(quote.getBoundingClientRect().top - items[1].getBoundingClientRect().bottom === 28, "Warm quote gap changed");
         } else if (id === "column") {
-          expect(getComputedStyle(title).backgroundColor === "rgb(41, 36, 81)", "Column title panel missing");
-          expect(getComputedStyle(section).borderBottomWidth === "2px", "Column section rule missing");
+          expect(getComputedStyle(title).backgroundColor === "rgb(30, 42, 74)", "Column title panel missing");
+          expect(getComputedStyle(section).borderBottomWidth === "0px" && getComputedStyle(output[1],"::before").backgroundColor === "rgb(30, 42, 74)", "Column continuation bar missing");
         } else if (id === "grid") {
           expect(getComputedStyle(output[1]).backgroundImage !== "none", "Grid missing from continuation");
-          expect(getComputedStyle(section).backgroundColor === "rgb(224, 233, 212)", "Grid heading highlight missing");
+          expect(getComputedStyle(section).borderBottomColor === "rgb(36, 84, 60)" && getComputedStyle(section).borderBottomWidth === "5px", "Grid heading underline missing");
         } else if (id === "outline") {
           expect(getComputedStyle(section).borderLeftWidth === "7px", "Outline section marker missing");
           expect(getComputedStyle(section.nextElementSibling).fontSize === "39px", "Outline H3 sizing missing");
@@ -274,8 +274,8 @@ async function main() {
       const bitmap = await createImageBitmap(single.blob);
       expect(bitmap.width === 2160 && bitmap.height === single.height && bitmap.height > 5760, "Wrong long PNG dimensions");
       expect(samplePixel(bitmap, 500, markerY * 2 + 8) === "216,76,43,255", "Long PNG lost its final block");
-      expect(samplePixel(bitmap, 68, Math.floor(bitmap.height / 2)) === "232,228,219,255", "Warm frame interrupted in long PNG");
-      expect(samplePixel(bitmap, 200, bitmap.height - 97) === "232,228,219,255", "Warm frame missing at the bottom of long PNG");
+      expect(samplePixel(bitmap, 68, Math.floor(bitmap.height / 2)) === "230,220,205,255", "Warm frame interrupted in long PNG");
+      expect(samplePixel(bitmap, 200, bitmap.height - 97) === "230,220,205,255", "Warm frame missing at the bottom of long PNG");
       bitmap.close();
       expect(!document.querySelector(".pp-long-page"), "Long measurement page was not removed");
 
@@ -302,8 +302,8 @@ async function main() {
         bitmap.close();
       };
       const colors = {
-        classic: "220,231,239", warm: "245,223,200", column: "228,220,246",
-        grid: "219,232,210", outline: "213,232,245",
+        classic: "223,238,248", warm: "243,223,196", column: "221,228,245",
+        grid: "216,234,216", outline: "212,233,247",
       };
       for (const [id, color] of Object.entries(colors)) {
         const { blocks } = plugin.article(document, highlightNote, "样本");
