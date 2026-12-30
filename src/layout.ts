@@ -88,11 +88,22 @@ ${templateCSS}
 .page[data-template="outline"] [data-marker]::before{color:#2c617f;font-weight:650}
 `;
 
-export function sizePicture(img: HTMLImageElement, id: TemplateId) {
+export type PreparedPicture = HTMLCanvasElement | HTMLImageElement;
+type Pictures = ReadonlyMap<string, PreparedPicture>;
+
+export function sizePicture(img: HTMLImageElement, id: TemplateId, source?: PreparedPicture) {
   const { width, height } = pictureBounds(id);
-  const preferred = Number(img.dataset.width) || img.naturalWidth;
-  img.style.width = Math.min(preferred, width, height * img.naturalWidth / img.naturalHeight) + "px";
-  img.height = img.naturalHeight;
+  const widthPx = source?.width ?? img.naturalWidth;
+  const heightPx = source?.height ?? img.naturalHeight;
+  const preferred = Number(img.dataset.width) || widthPx;
+  img.style.width = Math.min(preferred, width, height * widthPx / heightPx) + "px";
+  img.height = heightPx;
+  if (source) {
+    // Keep the intrinsic ratio during pagination, including fitFigure's width changes.
+    img.width = widthPx;
+    img.style.aspectRatio = widthPx + " / " + heightPx;
+    img.style.visibility = "hidden";
+  }
 }
 const heading = (el: Element) => /^H[1-6]$/.test(el.tagName);
 
@@ -251,7 +262,10 @@ export function paginate(doc: Document, blocks: HTMLElement[], id = defaultTempl
 
 export const exportScale = 2;
 
-export async function renderLongPNG(doc: Document, blocks: HTMLElement[], id: TemplateId) {
+export async function renderLongPNG(
+  doc: Document, blocks: HTMLElement[], id: TemplateId, pictures?: Pictures,
+  onRender?: () => void, cached?: { blob: Blob; height: number },
+) {
   const page = createPage(doc, id, true);
   page.classList.add("pp-long-page");
   try {
@@ -264,8 +278,9 @@ export async function renderLongPNG(doc: Document, blocks: HTMLElement[], id: Te
       width: Math.floor(pageWidth * scale),
       height: Math.floor(height * scale),
     };
-    const blob = await renderPNG(page, pageCSS, height, size);
-    return { blob, ...size };
+    onRender?.();
+    const blob = cached?.height === height ? cached.blob : await renderPNG(page, { layoutHeight: height, size, pictures });
+    return { blob, ...size, layoutHeight: height };
   } finally {
     page.remove();
   }
@@ -273,10 +288,10 @@ export async function renderLongPNG(doc: Document, blocks: HTMLElement[], id: Te
 
 export async function renderPNG(
   page: HTMLElement,
-  css = pageCSS,
-  layoutHeight = pageHeight,
-  size = { width: pageWidth * exportScale, height: pageHeight * exportScale },
+  options: { css?: string; layoutHeight?: number; size?: { width: number; height: number }; pictures?: Pictures } = {},
 ): Promise<Blob> {
+  const { css = pageCSS, layoutHeight = pageHeight, pictures } = options;
+  const size = options.size ?? { width: pageWidth * exportScale, height: pageHeight * exportScale };
   const doc = page.ownerDocument;
   const wrap = doc.createElement("div");
   const style = doc.createElement("style");
@@ -288,12 +303,37 @@ export async function renderPNG(
   const image = doc.createElement("img");
   image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   await image.decode();
-  const canvas = doc.createElement("canvas");
-  canvas.width = width; canvas.height = height;
+  // Avoid a large readback on the UI thread when encoding a tall PNG.
+  const canvas = layoutHeight > pageHeight && typeof OffscreenCanvas !== "undefined"
+    ? new OffscreenCanvas(width, height) : doc.createElement("canvas");
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   try {
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("无法创建图片画布。");
+    const settings = { alpha: !page.dataset.template };
+    const context = canvas.getContext("2d", settings);
+    if (!context || !("drawImage" in context)) throw new Error("无法创建图片画布。");
     context.drawImage(image, 0, 0);
+    // Body figures occupy their own blocks. Composite their full-resolution pixels
+    // directly so the SVG carries layout only, not another copy of every PNG.
+    if (pictures?.size) {
+      const origin = page.getBoundingClientRect();
+      const sx = width / pageWidth;
+      const sy = height / layoutHeight;
+      // Blink snaps each edge to a layout pixel before applying the SVG scale.
+      context.scale(sx, sy);
+      if (sx < exportScale) context.imageSmoothingQuality = "medium";
+      for (const img of page.querySelectorAll<HTMLImageElement>("figure img")) {
+        const photo = pictures.get(img.dataset.source!);
+        if (!photo) throw new Error("配图未准备好。");
+        const rect = img.getBoundingClientRect();
+        const x = Math.round(rect.left - origin.left);
+        const y = Math.round(rect.top - origin.top);
+        const right = Math.round(rect.right - origin.left);
+        const bottom = Math.round(rect.bottom - origin.top);
+        context.drawImage(photo, x, y, right - x, bottom - y);
+      }
+    }
+    if ("convertToBlob" in canvas) return await canvas.convertToBlob({ type: "image/png" });
     return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG 生成失败")), "image/png"));
   } finally {
     canvas.width = canvas.height = 0;

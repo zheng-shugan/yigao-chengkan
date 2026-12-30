@@ -164,7 +164,7 @@ export async function renderCover(doc: Document, {
       const bounds = heading.getBoundingClientRect();
       const textBottom = copy.lastElementChild!.getBoundingClientRect().bottom;
       if (bounds.height <= size * 1.12 * 3 + 1 && bounds.top >= top - 1 && textBottom <= bottom + 1) {
-        return await renderPNG(page, coverCSS);
+        return await renderPNG(page, { css: coverCSS });
       }
     }
     throw new Error("标题太长，请缩短到三行以内。");

@@ -86,6 +86,20 @@ function renderArticle(doc: Document, markdown: string, title: string, publicTex
   return root;
 }
 
+export function articleTitle(markdown: string, fallback: string): string {
+  const tokens = md.parse(markdown, {});
+  if (tokens[0]?.type === "heading_open" && tokens[0].tag === "h1" && tokens[1]?.type === "inline") {
+    const text = (tokens[1].children ?? [])
+      .map(token => token.type === "text" || token.type === "code_inline"
+        ? token.content
+        : token.type === "softbreak" || token.type === "hardbreak" ? " " : "")
+      .join("")
+      .trim();
+    if (text) return text;
+  }
+  return fallback;
+}
+
 export function article(doc: Document, markdown: string, fallback: string) {
   const root = renderArticle(doc, markdown, fallback);
   const articleHeading = root.firstElementChild;

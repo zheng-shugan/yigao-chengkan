@@ -1,27 +1,58 @@
 import { App, MarkdownView, Modal, Notice, Plugin, TFile, getFrontMatterInfo } from "obsidian";
 import { article } from "./article";
+import { attachmentsFolderName, prepareArticleExport } from "./article-export";
 import { defaultTemplate, exportScale, pageHeight, pageTemplates, pageWidth, paginate, pictureBounds, renderLongPNG, renderPNG, sizePicture, TemplateId } from "./layout";
 import { CoverEditor } from "./cover-editor";
 import { PreviewWorkspace } from "./preview-workspace";
 import { readPicture } from "./pictures";
-import { safeFileName, saveFile, writePages } from "./output";
+import { BodyImages, PreviewData, RecentPreview, revision } from "./preview-cache";
+import { safeFileName, saveFile, writeArticlePackage, writePages } from "./output";
 
+// Bound the extra memory held between template changes. Each active page
+// also needs a 2160 × 2880 RGBA canvas (about 24 MiB).
+const pictureBudget = 96 * 1024 * 1024;
 const brandName = "一稿成刊";
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-async function pictureDataURL(blob: Blob, width: number, height: number): Promise<string> {
+async function preparePicture(blob: Blob, width: number, height: number) {
   const url = URL.createObjectURL(blob);
   try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const scale = Math.min(1, width * exportScale / image.naturalWidth, height * exportScale / image.naturalHeight);
+    // Decode large raster files without blocking the UI. Use the normal image
+    // decoder for SVG and when the bitmap decoder is unavailable.
+    const readImage = async () => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return image;
+    };
+    const photo = blob.size > 256 * 1024 && blob.type !== "image/svg+xml" && typeof createImageBitmap === "function"
+      ? await createImageBitmap(blob).catch(readImage) : await readImage();
+    const w = photo instanceof HTMLImageElement ? photo.naturalWidth : photo.width;
+    const h = photo instanceof HTMLImageElement ? photo.naturalHeight : photo.height;
+    const scale = Math.min(1, width * exportScale / w, height * exportScale / h);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/png");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    try {
+      canvas.getContext("2d")!.drawImage(photo, 0, 0, canvas.width, canvas.height);
+    } finally {
+      if ("close" in photo) photo.close();
+    }
+    return canvas;
   } finally { URL.revokeObjectURL(url); }
+}
+
+// Defer PNG conversion until an embedded image is needed.
+function encodePicture(canvas: HTMLCanvasElement): Promise<string> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (!blob) return reject(new Error("配图转换失败"));
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    }, "image/png");
+  });
 }
 
 async function chooseFolder() {
@@ -41,6 +72,43 @@ async function chooseLongImage(basename: string) {
   });
 }
 
+async function openFolderPath(target: string) {
+  const reason = await require("electron").shell.openPath(target);
+  if (reason) new Notice(reason);
+}
+
+function showArticleExportNotice(title: string, imageCount: number, folder: string) {
+  const fragment = document.createDocumentFragment();
+  const row = document.createElement("div");
+  row.className = "pp-notice-row";
+  const text = document.createElement("span");
+  text.textContent = imageCount
+    ? `已导出文章「${title}」（${imageCount} 张图片）`
+    : `已导出文章「${title}」`;
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "pp-notice-open";
+  open.textContent = "打开文件夹";
+  open.onclick = () => { void openFolderPath(folder); };
+  row.append(text, open);
+  fragment.append(row);
+  new Notice(fragment, 8000);
+}
+
+async function exportArticleFolder(app: App, file: TFile, rawSource: string) {
+  const prepared = await prepareArticleExport(app, file, rawSource);
+  const result = await chooseFolder();
+  if (result.canceled || !result.filePaths.length) return null;
+  const written = await writeArticlePackage(
+    result.filePaths[0],
+    prepared.title,
+    prepared.markdown,
+    prepared.attachments,
+    attachmentsFolderName,
+  );
+  return { ...written, title: prepared.title, imageCount: prepared.attachments.length };
+}
+
 const exportModes = { pages: "分页图片", long: "整篇长图" };
 type ExportMode = keyof typeof exportModes;
 
@@ -49,7 +117,12 @@ class Preview extends Modal {
   private urls: string[] = [];
   private blobs: Blob[] = [];
   private cover?: CoverEditor;
-  constructor(app: App, private file: TFile, private source: string, private dispose: () => void) { super(app); }
+  private data = new PreviewData();
+  private reusable?: string;
+  private generation = 0;
+  constructor(
+    app: App, private file: TFile, private source: string, private recent: RecentPreview, private dispose: () => void,
+  ) { super(app); }
 
   async onOpen() {
     this.modalEl.classList.add("pp-modal", "pp-workspace-modal");
@@ -65,6 +138,9 @@ class Preview extends Modal {
     }
     const status = bar.createDiv({ cls: "pp-status", text: "正在排版…" });
     status.setAttribute("role", "status");
+    const articleButton = bar.createEl("button", {
+      cls: "pp-export-article", text: "导出文章", attr: { type: "button" },
+    });
     const button = bar.createEl("button", { cls: "mod-cta", text: "导出全部" });
     const workspace = new PreviewWorkspace(this.contentEl, bar);
     const picker = workspace.templates.createDiv({ cls: "pp-templates", attr: { role: "group", "aria-label": "正文模板" } });
@@ -89,11 +165,25 @@ class Preview extends Modal {
     frame.tabIndex = -1;
     frame.setAttribute("aria-hidden", "true");
     let busy = false;
+    let exportingImages = false;
+    let exportingArticle = false;
     let template = defaultTemplate;
     let mode: ExportMode = "pages";
     let longSize = "";
+    const showOpenFolder = (target: string, revealFile: boolean) => {
+      bar.querySelector(".pp-open")?.remove();
+      const open = bar.createEl("button", { cls: "pp-open", text: "打开文件夹", attr: { type: "button" } });
+      open.onclick = async () => {
+        if (revealFile) {
+          require("electron").shell.showItemInFolder(target);
+          return;
+        }
+        await openFolderPath(target);
+      };
+    };
     const refreshExport = () => {
-      button.disabled = busy || !this.blobs.length || (mode === "pages" && this.cover?.ready === false);
+      button.disabled = busy || exportingArticle || !this.blobs.length || (mode === "pages" && this.cover?.ready === false);
+      articleButton.disabled = exportingArticle || exportingImages;
     };
     const setBusy = (value: boolean) => {
       busy = value;
@@ -101,28 +191,115 @@ class Preview extends Modal {
       for (const control of modeButtons.values()) control.disabled = value;
       for (const card of cards.values()) card.setAttribute("aria-disabled", String(busy));
     };
+    articleButton.onclick = async () => {
+      if (articleButton.disabled) return;
+      const previousStatus = status.textContent ?? "";
+      exportingArticle = true;
+      refreshExport();
+      this.cover?.setLocked(true);
+      try {
+        status.setText("正在读取配图…");
+        const prepared = await prepareArticleExport(this.app, this.file, this.source);
+        if (this.closed) return;
+        const result = await chooseFolder();
+        if (result.canceled || !result.filePaths.length || this.closed) {
+          if (!this.closed) status.setText(previousStatus);
+          return;
+        }
+        status.setText("正在导出文章…");
+        const written = await writeArticlePackage(
+          result.filePaths[0],
+          prepared.title,
+          prepared.markdown,
+          prepared.attachments,
+          attachmentsFolderName,
+        );
+        if (this.closed) return;
+        status.setText(prepared.attachments.length
+          ? "已导出文章 · " + prepared.attachments.length + " 张图片"
+          : "已导出文章");
+        showOpenFolder(written.folder, false);
+      } catch (e) {
+        if (!this.closed) status.setText("导出失败：" + message(e));
+      } finally {
+        exportingArticle = false;
+        if (!this.closed) {
+          this.cover?.setLocked(false);
+          refreshExport();
+        }
+      }
+    };
     const doc = frame.contentDocument!;
-    const cache = new Map<string, string>();
     setBusy(true);
     try {
-      const { title, blocks, wordCount, reading } = article(doc, this.source, this.file.basename);
+      const bodySource = this.source.slice(getFrontMatterInfo(this.source).contentStart);
+      const { title, blocks, wordCount, reading } = article(doc, bodySource, this.file.basename);
       workspace.setNoteTitle(title);
-      const sources = new Set(blocks.flatMap(block => Array.from(block.querySelectorAll("img"), img => img.dataset.source!)));
+      const sources = new Set(blocks.flatMap(block =>
+        Array.from(block.querySelectorAll("img"), img => img.dataset.source!)));
+      const signature = revision(this.app, this.file, sources);
+      this.generation = this.recent.generation;
+      this.data = this.recent.take(this.source, signature);
+      const pictures = this.data.pictures;
+      const encoded = new Map<string, Promise<string>>();
+      const pictureURL = (source: string) => {
+        let data = encoded.get(source);
+        if (!data) {
+          const picture = pictures.get(source)!;
+          data = picture instanceof HTMLCanvasElement ? encodePicture(picture) : Promise.resolve(picture.src);
+          encoded.set(source, data);
+        }
+        return data;
+      };
       const failures = new Map<string, string>();
       const { width, height } = pictureBounds(defaultTemplate);
-      for (const source of sources) {
-        try {
-          const data = await pictureDataURL(await readPicture(this.app, this.file, source), width, height);
-          if (this.closed) return;
-          cache.set(source, data);
-        } catch (e) { failures.set(source, message(e)); }
+      const started = performance.now();
+      let remaining = pictureBudget;
+      const pending = Array.from(sources).filter(source => !pictures.has(source));
+      let canReuse = true;
+      // Bound simultaneous full-size decodes and commit in note order for cover choices.
+      for (let i = 0; i < pending.length; i += 2) {
+        const batch = pending.slice(i, i + 2);
+        status.setText("正在读取配图 " + (i + 1) + " / " + pending.length + "…");
+        const results = await Promise.allSettled(batch.map(async source => {
+          const file = await readPicture(this.app, this.file, source);
+          if (!this.closed) return preparePicture(file, width, height);
+        }));
         if (this.closed) return;
+        for (const [index, result] of results.entries()) {
+          const source = batch[index];
+          if (result.status === "rejected") {
+            failures.set(source, message(result.reason));
+            continue;
+          }
+          if (!result.value) return;
+          const canvas = result.value;
+          try {
+            const bytes = canvas.width * canvas.height * 4;
+            if (bytes <= remaining) {
+              remaining -= bytes;
+              pictures.set(source, canvas);
+            } else {
+              canReuse = false;
+              // The browser can evict and re-decode compressed pictures on demand.
+              const image = new Image();
+              image.src = await encodePicture(canvas);
+              canvas.width = canvas.height = 0;
+              await image.decode();
+              if (this.closed) return;
+              pictures.set(source, image);
+            }
+          } catch (e) { failures.set(source, message(e)); }
+          if (this.closed) return;
+        }
       }
+      const preparedAt = performance.now();
       for (const image of reading.querySelectorAll("img")) {
         const source = image.dataset.source!;
-        const data = cache.get(source);
+        const data = pictures.get(source);
         if (data) {
-          image.src = data;
+          image.width = data.width;
+          image.height = data.height;
           image.alt = source.split("/").pop() || source;
           image.loading = "lazy";
           image.decoding = "async";
@@ -136,7 +313,7 @@ class Preview extends Modal {
       }
       // A preview link can be selected with the surrounding text without navigating the modal.
       for (const link of reading.querySelectorAll("a")) link.removeAttribute("href");
-      workspace.setReading(reading);
+      workspace.setReading(reading, image => pictureURL(image.dataset.source!));
       if (failures.size) {
         const error = "配图读取失败，请修复后重新生成。";
         status.setText(error);
@@ -146,7 +323,8 @@ class Preview extends Modal {
         return;
       }
       const cover = this.cover = new CoverEditor(
-        workspace.coverSettings, this.contentEl, { title, wordCount }, cache, file => pictureDataURL(file, pageWidth, pageHeight), feedback => {
+        workspace.coverSettings, this.contentEl, { title, wordCount }, Array.from(pictures.keys()), pictureURL,
+        async file => encodePicture(await preparePicture(file, pageWidth, pageHeight)), feedback => {
           workspace.setCover(cover.enabled, cover.previewURL, feedback);
           if (mode === "long") return;
           const open = bar.querySelector(".pp-open");
@@ -157,7 +335,50 @@ class Preview extends Modal {
           refreshExport();
         },
       );
+      const generate = async (cached?: BodyImages) => {
+        const layoutStart = performance.now();
+        const copies = blocks.map(block => doc.importNode(block, true));
+        for (const block of copies) {
+          for (const img of block.querySelectorAll("img")) sizePicture(img, template, pictures.get(img.dataset.source!));
+        }
+        await doc.fonts.ready;
+        if (this.closed) return;
+        const blobs: Blob[] = [];
+        let renderStart = 0;
+        let layoutHeight: number | undefined;
+        if (mode === "long") {
+          const result = await renderLongPNG(doc, copies, template, pictures, () => {
+            renderStart = performance.now();
+            status.setText("正在生成高清长图…");
+          }, cached?.layoutHeight ? { blob: cached.blobs[0], height: cached.layoutHeight } : undefined);
+          layoutHeight = result.layoutHeight;
+          blobs.push(result.blob);
+          longSize = result.width + " × " + result.height + " px";
+        } else {
+          const pages = paginate(doc, copies, template);
+          renderStart = performance.now();
+          const concurrency = navigator.hardwareConcurrency >= 8 ? 3 : 2;
+          for (let i = 0; i < pages.length; i += concurrency) {
+            const end = Math.min(i + concurrency, pages.length);
+            const range = end === i + 1 ? String(end) : (i + 1) + "–" + end;
+            status.setText("正在生成高清图片 " + range + " / " + pages.length + "…");
+            // Wait for all encoders before dismantling the measuring document.
+            const batch = await Promise.allSettled(pages.slice(i, end).map(page => renderPNG(page, { pictures })));
+            if (this.closed) return;
+            for (const result of batch) {
+              if (result.status === "rejected") throw result.reason;
+              blobs.push(result.value);
+            }
+          }
+        }
+        console.debug("一稿成刊 · 耗时（毫秒）", {
+          排版: Math.round(renderStart - layoutStart),
+          高清生成: Math.round(performance.now() - renderStart),
+        });
+        return { blobs, layoutHeight };
+      };
       const render = async () => {
+        this.reusable = undefined;
         setBusy(true);
         workspace.setLayoutState(true);
         bar.querySelector(".pp-open")?.remove();
@@ -165,32 +386,18 @@ class Preview extends Modal {
         const nextUrls: string[] = [];
         let error: string | undefined;
         try {
-          const copies = blocks.map(block => doc.importNode(block, true));
-          await Promise.all(copies.flatMap(block => Array.from(block.querySelectorAll("img"), async img => {
-            img.src = cache.get(img.dataset.source!)!;
-            await img.decode();
-            sizePicture(img, template);
-          })));
-          await doc.fonts.ready;
-          if (this.closed) return;
-          const blobs: Blob[] = [];
-          if (mode === "long") {
-            const { blob, width, height } = await renderLongPNG(doc, copies, template);
-            if (this.closed) return;
-            blobs.push(blob);
-            longSize = width + " × " + height + " px";
-          } else {
-            for (const page of paginate(doc, copies, template)) {
-              const blob = await renderPNG(page);
-              if (this.closed) return;
-              blobs.push(blob);
-            }
-          }
+          const key = mode + ":" + template;
+          const hit = this.data.get(key);
+          const result = mode === "pages" && hit ? hit : await generate(hit);
+          if (this.closed || !result) return;
+          const { blobs } = result;
+          if (!hit || hit.layoutHeight !== result.layoutHeight) this.data.put(key, result);
           for (const blob of blobs) nextUrls.push(URL.createObjectURL(blob));
           workspace.setImages(nextUrls, mode === "long");
           this.clearPages();
           this.urls = nextUrls;
           this.blobs = blobs;
+          if (signature && canReuse) this.reusable = signature;
           status.setText(mode === "long" ? longSize : "共 " + blobs.length + " 页正文");
         } catch (e) {
           nextUrls.forEach(url => URL.revokeObjectURL(url));
@@ -226,6 +433,7 @@ class Preview extends Modal {
       }
       button.onclick = async () => {
         if (button.disabled) return;
+        exportingImages = true;
         setBusy(true);
         cover.setLocked(true);
         try {
@@ -247,26 +455,18 @@ class Preview extends Modal {
             if (this.closed) return;
             status.setText("已导出 " + pages.length + " 张图片");
           }
-          bar.querySelector(".pp-open")?.remove();
-          const open = bar.createEl("button", { cls: "pp-open", text: "打开文件夹" });
-          open.onclick = async () => {
-            const shell = require("electron").shell;
-            if (mode === "long") {
-              shell.showItemInFolder(target);
-              return;
-            }
-            const reason = await shell.openPath(target);
-            if (reason) new Notice(reason);
-          };
+          showOpenFolder(target, mode === "long");
         } catch (e) {
           if (!this.closed) status.setText("导出失败：" + message(e));
         } finally {
+          exportingImages = false;
           if (!this.closed) {
             cover.setLocked(false);
             setBusy(false);
           }
         }
       };
+      if (pending.length) console.debug("一稿成刊 · 读取与缩放配图（毫秒）", Math.round(preparedAt - started));
       await render();
     } catch (e) {
       if (!this.closed) {
@@ -281,6 +481,8 @@ class Preview extends Modal {
   onClose() {
     this.closed = true;
     this.cover?.dispose();
+    if (this.reusable && this.generation === this.recent.generation) this.recent.save(this.source, this.reusable, this.data);
+    else this.data.dispose();
     this.clearPages();
     this.contentEl.empty();
     this.dispose();
@@ -295,16 +497,32 @@ class Preview extends Modal {
 
 export default class YigaoChengkan extends Plugin {
   private previews = new Set<Modal>();
+  private recent = new RecentPreview();
   onload() {
+    // A rewrite may preserve both file size and timestamp. Invalidate on vault
+    // events as well as checking attachment stats on open.
+    this.registerEvent(this.app.vault.on("modify", () => this.recent.invalidate()));
+    const readNoteSource = async (file: TFile, view?: MarkdownView | null) => {
+      if (view && view.file === file && view.getMode() === "source") return view.editor.getValue();
+      return this.app.vault.cachedRead(file);
+    };
     const show = async (view: MarkdownView) => {
       const file = view.file;
       if (!file) return;
       try {
-        const source = view.getMode() === "source" ? view.editor.getValue() : await this.app.vault.cachedRead(file);
-        const modal: Modal = new Preview(this.app, file, source.slice(getFrontMatterInfo(source).contentStart), () => this.previews.delete(modal));
+        const source = await readNoteSource(file, view);
+        const modal: Modal = new Preview(this.app, file, source, this.recent, () => this.previews.delete(modal));
         this.previews.add(modal);
         modal.open();
       } catch (e) { new Notice(message(e)); }
+    };
+    const exportArticle = async (file: TFile, view?: MarkdownView | null) => {
+      try {
+        const source = await readNoteSource(file, view);
+        const result = await exportArticleFolder(this.app, file, source);
+        if (!result) return;
+        showArticleExportNotice(result.title, result.imageCount, result.folder);
+      } catch (e) { new Notice("导出文章失败：" + message(e)); }
     };
     this.addCommand({ id: "export-note", name: "打开预览", checkCallback: checking => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -312,11 +530,27 @@ export default class YigaoChengkan extends Plugin {
       if (!checking) void show(view);
       return true;
     } });
+    this.addCommand({ id: "export-article", name: "导出文章", checkCallback: checking => {
+      const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+      if (!view?.file) return false;
+      if (!checking) void exportArticle(view.file, view);
+      return true;
+    } });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file, _source, leaf) => {
       const view = leaf?.view ?? this.app.workspace.getActiveViewOfType(MarkdownView);
-      if (!(view instanceof MarkdownView) || file !== view.file) return;
-      menu.addItem(item => item.setTitle(brandName).setIcon("images").onClick(() => void show(view)));
+      const isCurrentMarkdown = view instanceof MarkdownView && file === view.file;
+      const isMarkdownFile = typeof TFile === "function" && file instanceof TFile && file.extension === "md";
+      if (isCurrentMarkdown) {
+        menu.addItem(item => item.setTitle(brandName).setIcon("images").onClick(() => void show(view)));
+        menu.addItem(item => item.setTitle("导出文章").setIcon("folder-output").onClick(() => void exportArticle(view.file!, view)));
+      } else if (isMarkdownFile) {
+        const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+        menu.addItem(item => item.setTitle("导出文章").setIcon("folder-output").onClick(() => void exportArticle(file, activeView)));
+      }
     }));
   }
-  onunload() { for (const preview of this.previews) preview.close(); }
+  onunload() {
+    for (const preview of this.previews) preview.close();
+    this.recent.invalidate();
+  }
 }

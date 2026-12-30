@@ -21,6 +21,7 @@ async function main() {
     const page = await browser.newPage();
     await page.exposeFunction("writeBytes", (p, bytes) => fs.writeFile(p, Buffer.from(bytes), {flag:"wx"}));
     await page.exposeFunction("makeDir", p => fs.mkdir(p).catch(error => error.code));
+    await page.exposeFunction("removeDir", p => fs.rmdir(p));
     await page.exposeFunction("renameFile", (p, to) => fs.rename(p, to));
     await page.exposeFunction("unlinkFile", p => fs.unlink(p));
     await page.evaluate(dir => {
@@ -56,21 +57,42 @@ async function main() {
         registerEvent() {}
       }
       class MarkdownView {}
+      class TFile {
+        constructor(path, name, basename, extension) {
+          this.path = path;
+          this.name = name;
+          this.basename = basename;
+          this.extension = extension;
+        }
+      }
+      window.TFile = TFile;
       window.testView = new MarkdownView();
       window.commands = {};
+      window.notices = [];
+      class Notice {
+        constructor(message) {
+          this.message = message;
+          window.notices.push(message);
+        }
+      }
       window.imageBytes = encoded => Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer;
       window.localImage = imageBytes("iVBORw0KGgoAAAANSUhEUgAAAKAAAAAyAQMAAADhr0ImAAAAA1BMVEX/OBgdES2aAAAAEklEQVR4nGNgGAWjYBSMAnQAAAQaAAFzaGVZAAAAAElFTkSuQmCC");
       window.remoteImage = imageBytes("iVBORw0KGgoAAAANSUhEUgAAAEYAAABkAQMAAAABhNT6AAAAA1BMVEUgYP/XyP8QAAAAEUlEQVR4nGNgGAWjYBQMdwAAA+gAAbOm00YAAAAASUVORK5CYII=");
       const modules = {
-        obsidian: {Plugin, Modal, MarkdownView, Notice: class {}, getFrontMatterInfo: s => ({contentStart: s.match(/^---\n[\s\S]*?\n---\n/)?.[0].length || 0}),
+        obsidian: {Plugin, Modal, MarkdownView, TFile, Notice, getFrontMatterInfo: s => ({contentStart: s.match(/^---\n[\s\S]*?\n---\n/)?.[0].length || 0}),
           sanitizeHTMLToDom: html => document.createRange().createContextualFragment(html),
           requestUrl: async url => {
             if (url !== "https://example.org/blue.png") throw Error("下载失败");
             return {arrayBuffer: remoteImage, headers: {"content-type":"image/png"}};
           }},
-        electron: {clipboard: {writeText: text => window.copied = text},
+        electron: {
+          clipboard: {writeText: text => window.copied = text},
+          shell: {
+            openPath: async p => { window.openedPath = p; return ""; },
+            showItemInFolder: p => { window.shownPath = p; },
+          },
           remote: {getCurrentWindow() {}, dialog: {
-            showOpenDialog: () => ({filePaths: [dir]}),
+            showOpenDialog: () => window.cancelFolder ? {canceled:true, filePaths:[]} : ({filePaths: [window.exportParent || dir]}),
             showSaveDialog: (_window, options) => {
               if (options.filters[0].extensions[0] !== "png") return {filePath: dir + "/article.docx"};
               window.lastLongSave = options;
@@ -84,6 +106,7 @@ async function main() {
             const code = await window.makeDir(p);
             if (code) throw Object.assign(new Error(code), {code});
           },
+          rmdir: window.removeDir,
           writeFile: (p,b) => window.writeBytes(p, Array.from(b)), rename: window.renameFile, unlink: window.unlinkFile,
         },
       };
@@ -99,22 +122,40 @@ async function main() {
       window.plugin = new tested.default();
       window.plugin.app = {
         workspace: {getActiveViewOfType: () => view, on: (event, callback) => { if (event === "file-menu") window.fileMenu = callback; }},
-        metadataCache: {getFirstLinkpathDest: p => p === "缺图.png" ? null : ({ path:p, extension:p.split(".").pop() })},
-        vault: {readBinary: f => f.path === "损坏.png" ? new ArrayBuffer(2) : localImage}
+        metadataCache: {getFirstLinkpathDest: p => {
+          if (p === "缺图.png") return null;
+          if (p === "参考笔记") return { path: "参考笔记.md", name: "参考笔记.md", extension: "md" };
+          return { path: p, name: p.split("/").pop(), extension: p.split(".").pop() };
+        }},
+        vault: {
+          on(event, callback) { if (event === "modify") window.vaultModified = callback; },
+          readBinary: f => f.path === "损坏.png" ? new ArrayBuffer(2) : f.path === "dirB/dup.png" ? remoteImage : localImage,
+          cachedRead: async f => window.vaultNotes?.[f.path] ?? window.source,
+        }
       };
       plugin.onload();
     });
     const entries = await page.evaluate(() => {
       const menuTitles = [];
-      const menu = {addItem: create => create({
-        setTitle(title) { menuTitles.push(title); return this; },
-        setIcon() { return this; },
-        onClick(callback) { window.openFromMenu = callback; },
-      })};
+      window.menuActions = {};
+      const menu = {addItem: create => {
+        let title = "";
+        create({
+          setTitle(value) { title = value; menuTitles.push(value); return this; },
+          setIcon() { return this; },
+          onClick(callback) {
+            window.menuActions[title] = callback;
+            if (title === "一稿成刊") window.openFromMenu = callback;
+          },
+        });
+      }};
       window.fileMenu(menu, testView.file, "more-options", {view:testView});
       return {commands: Object.entries(commands).map(([id, cmd]) => [id, cmd.name]), menuTitles};
     });
-    assert.deepEqual(entries, {commands: [["export-note", "打开预览"]], menuTitles: ["一稿成刊"]});
+    assert.deepEqual(entries, {
+      commands: [["export-note", "打开预览"], ["export-article", "导出文章"]],
+      menuTitles: ["一稿成刊", "导出文章"],
+    });
     await page.evaluate(() => { window.source = "# 验收"; window.openFromMenu(); });
     await page.getByRole("heading", {name:"一稿成刊（Draft to Pages）"}).waitFor();
     await page.evaluate(() => plugin.onunload());
@@ -179,6 +220,8 @@ async function main() {
     await page.evaluate(() => window.zhihuPreview.close());
     await verifyCovers(page, dir);
     await verifyLongImage(page, dir);
+    await verifyPreviewReuse(page);
+    await verifyArticleExport(page, dir);
   } finally { await browser.close(); await fs.rm(dir,{recursive:true,force:true}); }
 }
 
@@ -462,7 +505,7 @@ async function verifyLongImage(page, dir) {
   assert.equal(await reading.getByRole("heading", {level:1}).innerText(), "河岸散步路线与图文记录");
   assert.equal(await reading.locator("ul > li > mark").innerText(), "上游路线");
   assert.equal(await reading.locator("blockquote").innerText(), "雨后的小路有积水。");
-  await reading.locator("img").first().evaluate(img => img.decode());
+  await reading.locator("img[src]").first().evaluate(img => img.decode());
   assert.ok(await reading.locator("img").first().evaluate(img =>
     Math.abs(img.width / img.height - img.naturalWidth / img.naturalHeight) < .08));
   assert.equal(await reading.locator("mark").evaluate(mark => {
@@ -581,8 +624,19 @@ async function verifyLongImage(page, dir) {
   await choose("经典白底");
   await ready();
   assert.notDeepEqual(await previewBytes(longPreview), png);
+  // A return to the previous template should not allocate another long canvas.
+  await page.evaluate(() => {
+    const proto = document.querySelector("iframe.pp-measure:not(.pp-cover-measure)").contentWindow.HTMLCanvasElement.prototype;
+    window.longEncodes = 0;
+    const original = proto.toBlob;
+    proto.toBlob = function(...args) {
+      window.longEncodes++;
+      return original.apply(this, args);
+    };
+  });
   await warm.click();
   await ready();
+  assert.equal(await page.evaluate(() => longEncodes), 0);
   assert.deepEqual(await previewBytes(longPreview), png);
   const target = path.join(dir, "article-long.png");
   await page.evaluate(() => { window.cancelLongSave = true; });
@@ -641,6 +695,241 @@ async function verifyLongImage(page, dir) {
   await choose("公众号预览");
   assert.ok(await reading.evaluate(el => el.scrollWidth === el.clientWidth));
   console.log("预览工作区用例通过：公众号阅读、小红书信息流与详情、图片浏览、长图保存与分页恢复。");
+}
+
+async function verifyPreviewReuse(page) {
+  await page.setViewportSize({width:1280, height:800});
+  await page.evaluate(() => {
+    plugin.onunload();
+    const { metadataCache, vault } = plugin.app;
+    window.restoreVault = () => {
+      metadataCache.getFirstLinkpathDest = originalLookup;
+      vault.readBinary = originalRead;
+      URL.createObjectURL = make;
+      plugin.onunload();
+    };
+    const originalLookup = metadataCache.getFirstLinkpathDest;
+    const originalRead = vault.readBinary;
+    const make = URL.createObjectURL;
+    window.bodyPNGs = [];
+    URL.createObjectURL = function(blob) {
+      if (blob.type === "image/png") bodyPNGs.push(blob);
+      return make.call(this, blob);
+    };
+    window.reads = 0;
+    window.version = 1;
+    metadataCache.getFirstLinkpathDest = name => ({
+      path:name, extension:"png", stat:{mtime:version, ctime:1, size:123}
+    });
+    vault.readBinary = () => { reads++; return version === 1 ? localImage : remoteImage; };
+  });
+  const ready = () => page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
+  const repeat = async source => {
+    await page.evaluate(s => {
+      for (const modal of [...plugin.previews]) modal.close();
+      window.source = s;
+      commands["export-note"].checkCallback(false);
+    }, source);
+    await ready();
+    return page.evaluate(() => [reads, bodyPNGs.at(-1) === bodyPNGs[0]]);
+  };
+  try {
+    const note = "# 速度测试\n\n![[同名.png]]";
+    assert.deepEqual(await repeat(note), [1, true]);
+    const first = await previewBytes(page.locator(".pp-preview-image"));
+    assert.deepEqual(await repeat(note), [1, true]);
+    assert.deepEqual(await previewBytes(page.locator(".pp-preview-image")), first);
+    await page.getByRole("button", {name:"暖纸便签",exact:true}).click();
+    await ready();
+    assert.equal(await page.evaluate(() => bodyPNGs.at(-1) === bodyPNGs[0]), false);
+    await page.getByRole("button", {name:"经典白底",exact:true}).click();
+    await ready();
+    assert.equal(await page.evaluate(() => bodyPNGs.at(-1) === bodyPNGs[0]), true);
+    assert.deepEqual(await repeat(note + "\n\n正文变化"), [1, false]);
+    await page.evaluate(() => { window.version++; });
+    assert.deepEqual(await repeat(note), [2, false]);
+    assert.notDeepEqual(await previewBytes(page.locator(".pp-preview-image")), first);
+    await page.evaluate(() => { for (const modal of [...plugin.previews]) modal.close(); vaultModified(); });
+    assert.deepEqual(await repeat(note), [3, false]);
+    await page.evaluate(() => vaultModified());
+    assert.deepEqual(await repeat(note), [4, false]);
+    const network = "# 网络笔记\n\n![蓝](https://example.org/blue.png)";
+    await repeat(network);
+    const count = await page.evaluate(() => bodyPNGs.length);
+    await repeat(network);
+    assert.ok(await page.evaluate(() => bodyPNGs.length) > count);
+    console.log("预览复用用例通过：重新打开、模板切换、笔记修改、附件变更、网络图片重新获取。");
+  } finally { await page.evaluate(() => restoreVault()); }
+}
+
+async function verifyArticleExport(page, dir) {
+  const exportRoot = path.join(dir, "article-exports");
+  await fs.mkdir(exportRoot);
+  await page.evaluate(root => {
+    plugin.onunload();
+    window.exportParent = root;
+    window.notices = [];
+    window.openedPath = null;
+  }, exportRoot);
+
+  // Restore standard metadataCache resolver after earlier tests mutated it.
+  await page.evaluate(() => {
+    plugin.app.metadataCache.getFirstLinkpathDest = p => {
+      if (p === "缺图.png") return null;
+      if (p === "参考笔记") return { path: "参考笔记.md", name: "参考笔记.md", extension: "md" };
+      return { path: p, name: p.split("/").pop(), extension: p.split(".").pop() };
+    };
+  });
+
+  // 1. Rich article via command palette: frontmatter, H1 title, wikilinks, spaces, remote img, code blocks, non-image embed.
+  const richSource = [
+    "---",
+    "tags: [travel, walk]",
+    "date: 2026-12-19",
+    "---",
+    "# 河岸散步路线与图文记录",
+    "",
+    "![[本地/红.png|120]]",
+    "",
+    "![[本地/红.png|红色横条|240]]",
+    "",
+    "![河岸](assets/Pasted%20image%201.png)",
+    "",
+    "![网络图](https://example.org/blue.png)",
+    "",
+    "![[参考笔记]]",
+    "",
+    "行内示例 `![[缺图.png]]` 与转义 \\![[缺图.png]]。",
+    "",
+    "```md",
+    "![[缺图.png]]",
+    "![伪图](缺图.png)",
+    "```",
+  ].join("\n");
+
+  await page.evaluate(source => {
+    window.source = source;
+    window.notices = [];
+    commands["export-article"].checkCallback(false);
+  }, richSource);
+  await page.waitForFunction(() => window.notices.length === 1);
+
+  const firstDir = path.join(exportRoot, "河岸散步路线与图文记录");
+  const firstMd = await fs.readFile(path.join(firstDir, "河岸散步路线与图文记录.md"), "utf8");
+  assert.match(firstMd, /^---\ntags: \[travel, walk\]\ndate: 2026-12-19\n---\n# 河岸散步路线与图文记录/);
+  assert.match(firstMd, /!\[\]\(Attachments\/红\.png\)/);
+  assert.match(firstMd, /!\[红色横条\]\(Attachments\/红\.png\)/);
+  assert.match(firstMd, /!\[河岸\]\(Attachments\/Pasted%20image%201\.png\)/);
+  assert.match(firstMd, /!\[网络图\]\(https:\/\/example\.org\/blue\.png\)/);
+  assert.match(firstMd, /!\[\[参考笔记\]\]/);
+  assert.match(firstMd, /行内示例 `!\[\[缺图\.png\]\]` 与转义 \\!\[\[缺图\.png\]\]。/);
+  assert.match(firstMd, /```md\n!\[\[缺图\.png\]\]\n!\[伪图\]\(缺图\.png\)\n```/);
+
+  const firstAttachments = (await fs.readdir(path.join(firstDir, "Attachments"))).sort();
+  assert.deepEqual(firstAttachments, ["Pasted image 1.png", "红.png"]);
+  const localBytes = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(localImage))));
+  const remoteBytes = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(remoteImage))));
+  assert.deepEqual(await fs.readFile(path.join(firstDir, "Attachments", "红.png")), localBytes);
+  assert.deepEqual(await fs.readFile(path.join(firstDir, "Attachments", "Pasted image 1.png")), localBytes);
+
+  // Verify Notice fragment contains summary and open-folder button.
+  const noticeInfo = await page.evaluate(() => {
+    const notice = window.notices[0];
+    const text = notice.textContent;
+    notice.querySelector("button").click();
+    return { text, openedPath: window.openedPath };
+  });
+  assert.match(noticeInfo.text, /已导出文章「河岸散步路线与图文记录」（2 张图片）/);
+  assert.equal(noticeInfo.openedPath, firstDir);
+
+  // 2. Second export of same title increments folder name to (2), markdown still uses article title.
+  await page.evaluate(() => {
+    window.notices = [];
+    commands["export-article"].checkCallback(false);
+  });
+  await page.waitForFunction(() => window.notices.length === 1);
+  const secondDir = path.join(exportRoot, "河岸散步路线与图文记录 (2)");
+  assert.equal(await fs.readFile(path.join(secondDir, "河岸散步路线与图文记录.md"), "utf8"), firstMd);
+
+  // 3. Fallback title (no H1) + pure text note -> uses file.basename & creates empty Attachments dir.
+  await page.evaluate(() => {
+    window.source = "---\nauthor: test\n---\n纯文字正文，没有一级标题。";
+    window.notices = [];
+    commands["export-article"].checkCallback(false);
+  });
+  await page.waitForFunction(() => window.notices.length === 1);
+  const fallbackDir = path.join(exportRoot, "验收样本");
+  assert.equal(
+    await fs.readFile(path.join(fallbackDir, "验收样本.md"), "utf8"),
+    "---\nauthor: test\n---\n纯文字正文，没有一级标题。",
+  );
+  assert.deepEqual(await fs.readdir(path.join(fallbackDir, "Attachments")), []);
+
+  // 4. Duplicate basenames from different folders disambiguate cleanly.
+  await page.evaluate(() => {
+    window.source = "# 同名图测试\n\n![[dirA/dup.png]]\n\n![第二张](dirB/dup.png)";
+    window.notices = [];
+    commands["export-article"].checkCallback(false);
+  });
+  await page.waitForFunction(() => window.notices.length === 1);
+  const dupDir = path.join(exportRoot, "同名图测试");
+  const dupMd = await fs.readFile(path.join(dupDir, "同名图测试.md"), "utf8");
+  assert.match(dupMd, /!\[\]\(Attachments\/dup\.png\)/);
+  assert.match(dupMd, /!\[第二张\]\(Attachments\/dup%20%282%29\.png\)/);
+  assert.deepEqual((await fs.readdir(path.join(dupDir, "Attachments"))).sort(), ["dup (2).png", "dup.png"]);
+  assert.deepEqual(await fs.readFile(path.join(dupDir, "Attachments", "dup.png")), localBytes);
+  assert.deepEqual(await fs.readFile(path.join(dupDir, "Attachments", "dup (2).png")), remoteBytes);
+
+  // 5. Missing local image aborts export with error notice and creates no folder.
+  const beforeMissing = (await fs.readdir(exportRoot)).sort();
+  await page.evaluate(() => {
+    window.source = "# 缺图文章\n\n![[缺图.png]]";
+    window.notices = [];
+    commands["export-article"].checkCallback(false);
+  });
+  await page.waitForFunction(() => window.notices.length === 1);
+  const errNotice = await page.evaluate(() => String(window.notices[0]));
+  assert.match(errNotice, /导出文章失败.*缺图\.png/);
+  assert.deepEqual((await fs.readdir(exportRoot)).sort(), beforeMissing);
+
+  // 6. File explorer right-click menu on a non-active markdown TFile exports via cachedRead.
+  await page.evaluate(() => {
+    const other = new window.TFile("notes/其他笔记.md", "其他笔记.md", "其他笔记", "md");
+    window.vaultNotes = { "notes/其他笔记.md": "# 列表右键导出\n\n![[本地/红.png]]" };
+    window.notices = [];
+    const actions = {};
+    const menu = { addItem: create => {
+      let title = "";
+      create({
+        setTitle(value) { title = value; return this; },
+        setIcon() { return this; },
+        onClick(cb) { actions[title] = cb; },
+      });
+    }};
+    window.fileMenu(menu, other, "file-explorer-context-menu", null);
+    if (!actions["导出文章"] || actions["一稿成刊"]) throw new Error("unexpected file-explorer menu items");
+    actions["导出文章"]();
+  });
+  await page.waitForFunction(() => window.notices.length === 1);
+  const explorerDir = path.join(exportRoot, "列表右键导出");
+  assert.match(await fs.readFile(path.join(explorerDir, "列表右键导出.md"), "utf8"), /!\[\]\(Attachments\/红\.png\)/);
+  assert.deepEqual(await fs.readdir(path.join(explorerDir, "Attachments")), ["红.png"]);
+
+  // 7. Preview modal toolbar "导出文章" button preserves frontmatter & opens folder.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPicturePreview(page, "---\nkeep: yes\n---\n# 弹窗导出测试\n\n![[本地/红.png]]");
+  await page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
+  await page.evaluate(() => { window.openedPath = null; });
+  await page.getByRole("button", { name: "导出文章", exact: true }).click();
+  await page.locator(".pp-toolbar .pp-status").filter({ hasText: "已导出文章 · 1 张图片" }).waitFor();
+  const modalDir = path.join(exportRoot, "弹窗导出测试");
+  const modalMd = await fs.readFile(path.join(modalDir, "弹窗导出测试.md"), "utf8");
+  assert.equal(modalMd, "---\nkeep: yes\n---\n# 弹窗导出测试\n\n![](Attachments/红.png)");
+  await page.getByRole("button", { name: "打开文件夹", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.openedPath), modalDir);
+
+  await page.evaluate(() => { window.exportParent = null; plugin.onunload(); });
+  console.log("导出文章用例通过：标题命名、Attachments 附件、链接改写、重名去重、缺图拦截、菜单与预览弹窗入口。");
 }
 
 main().catch(e => {console.error(e); process.exitCode = 1;});

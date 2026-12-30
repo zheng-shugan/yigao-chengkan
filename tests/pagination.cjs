@@ -67,6 +67,51 @@ async function main() {
         const el = document.createElement("div"); el.style.height = height + "px"; return el;
       };
       const para = text => Object.assign(document.createElement("p"), {textContent:text});
+      // Exercise the actual export path with no src on the measurement images.
+      // Repeated transparent figures must show the paper through the same holes.
+      const bands = document.createElement("canvas");
+      bands.width = 240; bands.height = 120;
+      const paint = bands.getContext("2d");
+      paint.fillStyle = "#ff0000"; paint.fillRect(0, 0, 80, 120);
+      paint.fillStyle = "#0000ff"; paint.fillRect(160, 0, 80, 120);
+      const photos = new Map([["透明.png", bands]]);
+      const makeFigures = () => [91, 160].map(width => {
+        const figure = document.createElement("figure");
+        const img = new Image();
+        img.dataset.width = String(width);
+        img.dataset.source = "透明.png";
+        plugin.sizePicture(img, "warm", bands);
+        figure.append(img);
+        return figure;
+      });
+      const sampleFigures = async (page, result) => {
+        const bitmap = await createImageBitmap(result);
+        const pixel = document.createElement("canvas");
+        pixel.width = pixel.height = 1;
+        const ctx = pixel.getContext("2d", {willReadFrequently:true});
+        const origin = page.getBoundingClientRect();
+        for (const img of page.querySelectorAll("figure img")) {
+          const box = img.getBoundingClientRect();
+          expect(Math.abs(box.width / box.height - 2) < .01, "Placeholder lost aspect ratio");
+          for (const [part, color] of [[.15,"255,0,0,255"],[.5,"255,252,247,255"],[.85,"0,0,255,255"]]) {
+            const x = Math.round((box.left - origin.left + box.width * part) * 2);
+            const y = Math.round((box.top - origin.top + box.height / 2) * 2);
+            ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+            expect(ctx.getImageData(0, 0, 1, 1).data.join() === color, "Incorrect figure composite at " + part);
+          }
+        }
+        bitmap.close();
+      };
+      const [photoPage] = plugin.paginate(document, makeFigures(), "warm");
+      await sampleFigures(photoPage, await plugin.renderPNG(photoPage, {pictures:photos}));
+      document.body.replaceChildren();
+      const figures = makeFigures();
+      const long = plugin.renderLongPNG(document, figures, "warm", photos);
+      const longCopy = document.querySelector(".pp-long-page").cloneNode(true);
+      const rendered = await long;
+      document.body.append(longCopy);
+      await sampleFigures(longCopy, rendered.blob);
+      document.body.replaceChildren();
       for (const space of [800, 700, 680, 679]) {
         const fig = await picture(600, 800, "threshold", true);
         const pages = await verify([filler(1284 - 25 - space), fig]);

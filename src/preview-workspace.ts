@@ -15,6 +15,7 @@ export class PreviewWorkspace {
   private readonly note: NotePreview;
   private readonly reading: HTMLElement;
   private readonly readingStatus: HTMLElement;
+  private loadReading?: () => void;
   private readonly zoom: HTMLButtonElement;
   private readonly navigation: HTMLElement;
   private readonly thumbnails: HTMLElement;
@@ -82,6 +83,7 @@ export class PreviewWorkspace {
       }
       this.stage.hidden = active !== imageView;
       this.reading.hidden = active !== readingView;
+      if (!this.reading.hidden) this.loadReading?.();
       this.note.element.hidden = active !== noteView;
       if (active === noteView) this.note.showFeed();
       this.zoom.hidden = this.stage.hidden || this.longMode || this.renderedLong;
@@ -206,9 +208,19 @@ export class PreviewWorkspace {
     this.note.setTitle(title);
   }
 
-  setReading(content: DocumentFragment) {
+  setReading(content: DocumentFragment, sourceURL: (image: HTMLImageElement) => Promise<string>) {
     this.readingStatus.hidden = true;
-    this.reading.createEl("article", { cls: "pp-reading-paper" }).append(content);
+    const paper = this.reading.createEl("article", { cls: "pp-reading-paper" });
+    paper.append(content);
+    this.loadReading = () => {
+      for (const img of paper.querySelectorAll("img")) {
+        sourceURL(img).then(url => {
+          if (img.isConnected) img.src = url;
+        }).catch(() => { img.replaceWith("无法读取配图：" + img.alt); });
+      }
+      this.loadReading = undefined;
+    };
+    if (!this.reading.hidden) this.loadReading();
   }
 
   setReadingError(error: string) {

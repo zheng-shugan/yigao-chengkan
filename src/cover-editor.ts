@@ -10,7 +10,8 @@ export class CoverEditor {
   private readonly toggle: HTMLInputElement;
 
   constructor(
-    host: HTMLElement, measurementHost: HTMLElement, article: { title: string; wordCount: number }, pictures: ReadonlyMap<string, string>,
+    host: HTMLElement, measurementHost: HTMLElement, article: { title: string; wordCount: number },
+    sources: string[], pictureURL: (source: string) => Promise<string>,
     prepareLocalPicture: (file: File) => Promise<string>, changed: (feedback?: string) => void,
   ) {
     const view = host.ownerDocument.defaultView!;
@@ -49,7 +50,6 @@ export class CoverEditor {
     const imageLabel = imageControls.createEl("label", { text: "封面配图" });
     const imageChoice = imageLabel.createEl("select", { cls: "dropdown" });
     imageChoice.createEl("option", { text: "选择笔记配图…", value: "", attr: { disabled: "" } });
-    const sources = Array.from(pictures.keys());
     for (const [i, source] of sources.entries()) {
       imageChoice.createEl("option", { text: source, value: String(i) });
     }
@@ -89,7 +89,6 @@ export class CoverEditor {
       const file = selection === "local" ? localFile : undefined;
       const content: CoverContent = {
         template, title: title.value, subtitle: subtitle.value,
-        image: hasImage && selection && !file ? pictures.get(sources[Number(selection)]) : undefined,
         author: author.value,
         wordCount: reading.checked ? article.wordCount : undefined,
         palette: selectedPalettes.get(template),
@@ -102,6 +101,7 @@ export class CoverEditor {
       changed("正在生成封面…");
       this.timer = view.setTimeout(async () => {
         try {
+          if (hasImage && selection && !file) content.image = await pictureURL(sources[Number(selection)]);
           if (hasImage && file) {
             try {
               localImage ??= prepareLocalPicture(file);
