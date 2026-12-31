@@ -35,8 +35,14 @@ jobs:
       - name: Install Chinese fonts for pagination tests
         run: |
           if [[ -z "$(fc-list :lang=zh family)" ]]; then
-            sudo apt-get update
-            sudo apt-get install --yes --no-install-recommends fonts-noto-cjk
+            # Pin the test font without updating every system package index.
+            font="$RUNNER_TEMP/NotoSansCJKsc-Regular.otf"
+            curl -fsSL --retry 2 --max-time 45 -o "$font" \
+              "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+            echo "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b  $font" | sha256sum -c -
+            install -Dm644 "$font" "$HOME/.local/share/fonts/NotoSansCJKsc-Regular.otf"
+            fc-cache -f "$HOME/.local/share/fonts"
+            test -n "$(fc-list :lang=zh family)"
           fi
       - name: Run export tests in Chrome
         run: |
