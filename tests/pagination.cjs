@@ -43,11 +43,11 @@ async function main() {
         const img = new Image(); img.src = c.toDataURL(); img.dataset.source = key;
         await img.decode(); figure.append(img); return figure;
       }
-      async function verify(blocks, template = "classic") {
+      async function verify(blocks, template = "classic", typography) {
         document.body.replaceChildren();
         const expected = normalize(blocks.map(b => b.textContent).join(""));
         const keys = blocks.flatMap(b => [...b.querySelectorAll("img")].map(i=>i.dataset.source));
-        const pages = plugin.paginate(document, blocks, template);
+        const pages = plugin.paginate(document, blocks, template, typography);
         expect(expected === normalize(pages.map(pg=>pg.textContent).join("")), "Text changed");
         const placed = pages.flatMap(pg=>[...pg.querySelectorAll("img")]);
         expect(JSON.stringify(keys) === JSON.stringify(placed.map(i=>i.dataset.source)), "Image order changed");
@@ -224,6 +224,13 @@ async function main() {
         firstPicture.dataset.source = "海边.png";
         figure.replaceChildren(firstPicture);
         plugin.sizePicture(firstPicture, id);
+        for (const fontScale of [.90, 1.12]) {
+          const copies = storyBlocks.map(block => block.cloneNode(true));
+          const pages = await verify(copies, id, {fontScale, fontFamily:'"Georgia", serif'});
+          const first = pages[0];
+          expect(Math.abs(parseFloat(getComputedStyle(first).fontSize) - plugin.pageTemplates[id].fontSize * fontScale) < .01, "Font scale lost");
+          expect(getComputedStyle(first.querySelector("h1")).fontFamily.includes("Georgia"), "Heading ignored chosen font");
+        }
         const output = await verify(storyBlocks, id);
         expect(output.length > 1, id + " did not produce a continuation page");
         expect(output.slice(1).every(p => !p.hasAttribute("data-first")), id + " repeated the first-page treatment");

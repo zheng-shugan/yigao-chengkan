@@ -164,7 +164,7 @@ export function article(doc: Document, markdown: string, fallback: string) {
     emitText();
   }
   for (const child of root.children) visit(child, 0, false);
-  return { title, blocks, wordCount, reading: root };
+  return { title, blocks, wordCount };
 }
 
 export function textArticle(doc: Document, markdown: string, fallback: string) {

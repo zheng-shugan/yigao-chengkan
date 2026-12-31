@@ -1,6 +1,4 @@
-import { pageTemplates, type TemplateId } from "./layout";
 import { setIcon } from "obsidian";
-import { NotePreview } from "./note-preview";
 
 type SettingsPanel = "template" | "cover";
 
@@ -14,10 +12,6 @@ export class PreviewWorkspace {
   private readonly coverTab: HTMLButtonElement;
   private readonly image: HTMLImageElement;
   private readonly coverFeedback: HTMLElement;
-  private readonly note: NotePreview;
-  private readonly reading: HTMLElement;
-  private readonly readingStatus: HTMLElement;
-  private loadReading?: () => void;
   private readonly zoom: HTMLButtonElement;
   private readonly navigation: HTMLElement;
   private readonly thumbnails: HTMLElement;
@@ -27,7 +21,6 @@ export class PreviewWorkspace {
   private readonly nextPeek: HTMLButtonElement;
   private readonly previousPhoto: HTMLImageElement;
   private readonly nextPhoto: HTMLImageElement;
-  private readonly metric: HTMLElement;
   private readonly showTemplateSettings: () => void;
   private pageButtons: HTMLButtonElement[] = [];
   private coverButton?: HTMLButtonElement;
@@ -40,7 +33,6 @@ export class PreviewWorkspace {
   private longMode = false;
   private renderedLong = false;
   private fitWidth = false;
-  private layoutMessage?: string = "正在排版…";
 
   constructor(host: HTMLElement, toolbar: HTMLElement) {
     const id = ++workspaceCount;
@@ -51,18 +43,7 @@ export class PreviewWorkspace {
     });
     const workspace = host.createDiv({ cls: "pp-workspace" });
     const viewer = workspace.createDiv({ cls: "pp-viewer" });
-    const tools = viewer.createDiv({ cls: "pp-view-tools" });
-    const views = tools.createDiv({ cls: "pp-preview-views", attr: { role: "group", "aria-label": "预览方式" } });
-    const imageView = views.createEl("button", {
-      text: "图片预览", attr: { type: "button", "aria-pressed": "true" },
-    });
-    const readingView = views.createEl("button", {
-      text: "公众号预览", attr: { type: "button", "aria-pressed": "false" },
-    });
-    const noteView = views.createEl("button", {
-      text: "小红书预览", attr: { type: "button", "aria-pressed": "false" },
-    });
-    this.zoom = tools.createEl("button", {
+    this.zoom = viewer.createEl("button", {
       cls: "pp-preview-zoom", text: "适合宽度", attr: { type: "button" },
     });
     this.zoom.onclick = () => {
@@ -92,31 +73,6 @@ export class PreviewWorkspace {
     this.nextPeek = right.control;
     this.nextPhoto = right.img;
     this.coverFeedback = this.stage.createDiv({ cls: "pp-cover-feedback" });
-
-    this.reading = viewer.createDiv({
-      cls: "pp-reading-stage", attr: { role: "region", "aria-label": "公众号文章", tabindex: "0" },
-    });
-    this.reading.hidden = true;
-    this.readingStatus = this.reading.createDiv({
-      cls: "pp-note-status", text: "正在读取笔记…", attr: { role: "status" },
-    });
-    this.metric = this.reading.createDiv({ cls: "pp-reading-meta" });
-    this.metric.hidden = true;
-    this.note = new NotePreview(viewer);
-
-    const showView = (active: HTMLButtonElement) => {
-      for (const button of [imageView, readingView, noteView]) {
-        button.setAttribute("aria-pressed", String(button === active));
-      }
-      this.stage.hidden = active !== imageView;
-      this.reading.hidden = active !== readingView;
-      if (!this.reading.hidden) this.loadReading?.();
-      this.note.element.hidden = active !== noteView;
-      if (active === noteView) this.note.showFeed();
-      this.zoom.hidden = this.stage.hidden || this.longMode || this.renderedLong;
-      this.refreshNavigation();
-    };
-    for (const button of [imageView, readingView, noteView]) button.onclick = () => showView(button);
 
     const navigation = this.navigation = viewer.createDiv({ cls: "pp-navigation", attr: { role: "group", "aria-label": "分页导航" } });
     const steps = navigation.createDiv({ cls: "pp-page-steps" });
@@ -179,7 +135,7 @@ export class PreviewWorkspace {
         content.hidden = !active;
       }
       panels.scrollTop = 0;
-      if (jumpToCover && this.coverEnabled && !this.stage.hidden) this.selectCover();
+      if (jumpToCover && this.coverEnabled) this.selectCover();
     };
     for (const name of ["template", "cover"] as const) {
       const { tab, content } = sections[name];
@@ -221,7 +177,6 @@ export class PreviewWorkspace {
     this.coverTab.hidden = long;
     if (long) this.showTemplateSettings();
     this.refreshImage();
-    this.refreshNote();
   }
 
   setImages(urls: string[], long: boolean) {
@@ -230,17 +185,15 @@ export class PreviewWorkspace {
     if (!long && urls.length) this.page = Math.min(this.page, urls.length - 1);
     this.buildThumbnails();
     this.refreshImage(true);
-    this.refreshNote();
   }
 
-  setCover(enabled: boolean, url?: string, feedback?: string, author = "") {
-    this.setByline(author);
+  setCover(enabled: boolean, url?: string, feedback?: string) {
     const toggled = enabled !== this.coverEnabled;
     this.coverEnabled = enabled;
     this.coverURL = url;
     this.coverMessage = feedback;
     if (toggled) {
-      if (enabled && !this.stage.hidden) this.viewingCover = true;
+      if (enabled) this.viewingCover = true;
       if (!enabled && this.viewingCover) {
         this.viewingCover = false;
         this.page = 0;
@@ -250,83 +203,10 @@ export class PreviewWorkspace {
       this.setSource(this.coverButton.querySelector("img")!, url);
     }
     this.refreshImage(toggled);
-    this.refreshNote();
   }
 
-  showReadingWordCount(visible: boolean) {
-    this.metric.hidden = !visible;
-  }
-
-  setNoteTitle(title: string, wordCount: number) {
-    this.note.setTitle(title);
-    this.metric.setText(wordCount.toLocaleString("zh-CN") + " 字");
-  }
-
-  setByline(author: string) {
-    this.note.setAuthor(author);
-  }
-
-
-  setReadingTemplate(id: TemplateId) {
-    const stage = this.reading;
-    if (stage.dataset.template === id) return;
-    const paper = stage.querySelector<HTMLElement>(".pp-reading-paper");
-    const top = stage.getBoundingClientRect().top;
-    const anchor = stage.scrollTop > 0 && !stage.hidden && paper
-      ? Array.from(paper.children).find(block => block.getBoundingClientRect().bottom > top)
-      : undefined;
-    const offset = anchor?.getBoundingClientRect().top;
-    const theme = pageTemplates[id];
-    stage.dataset.template = id;
-    const variables = {
-      paper: theme.paper, ink: theme.ink, accent: theme.accent,
-      highlight: theme.highlight, code: theme.codeBg,
-      size: (16 * theme.fontSize / 36) + "px", leading: String(theme.lineHeight),
-      gap: (theme.gap / theme.fontSize) + "em",
-    };
-    for (const [key, value] of Object.entries(variables)) {
-      stage.style.setProperty("--pp-read-" + key, value);
-    }
-    if (anchor && offset !== undefined) {
-      const delta = anchor.getBoundingClientRect().top - offset;
-      stage.scrollTop += delta;
-    }
-  }
-
-  setReading(content: DocumentFragment, sourceURL: (image: HTMLImageElement) => Promise<string>) {
-    this.readingStatus.hidden = true;
-    const paper = this.reading.createEl("article", { cls: "pp-reading-paper" });
-    paper.append(content);
-    const heading = paper.querySelector("h1");
-    if (heading) heading.after(this.metric);
-    this.loadReading = () => {
-      for (const img of paper.querySelectorAll("img")) {
-        sourceURL(img).then(url => {
-          if (img.isConnected) img.src = url;
-        }).catch(() => { img.replaceWith("无法读取配图：" + img.alt); });
-      }
-      this.loadReading = undefined;
-    };
-    if (!this.reading.hidden) this.loadReading();
-  }
-
-  setReadingError(error: string) {
-    if (!this.readingStatus.hidden) this.readingStatus.setText(error);
-  }
-
-  setLayoutState(busy: boolean, error?: string) {
+  setLayoutState(busy: boolean) {
     this.stage.setAttribute("aria-busy", String(busy));
-    this.layoutMessage = busy ? "正在排版…" : error;
-    this.refreshNote();
-  }
-
-  private refreshNote() {
-    const coverFirst = !this.longMode && this.coverEnabled;
-    const feedback = this.layoutMessage ?? (coverFirst ? this.coverMessage : undefined);
-    const ready = !feedback && this.longMode === this.renderedLong && this.urls.length
-      && (!coverFirst || this.coverURL);
-    const urls = ready ? (coverFirst ? [this.coverURL!, ...this.urls] : this.urls) : [];
-    this.note.setImages(urls, this.longMode, feedback ?? (coverFirst ? "封面尚未就绪" : "正在排版…"));
   }
 
   private buildThumbnails() {
@@ -360,7 +240,7 @@ export class PreviewWorkspace {
   private currentButton() { return this.viewingCover ? this.coverButton : this.pageButtons[this.page]; }
 
   private refreshNavigation() {
-    this.navigation.hidden = this.stage.hidden || this.longMode || this.renderedLong || !this.urls.length;
+    this.navigation.hidden = this.longMode || this.renderedLong || !this.urls.length;
     const current = this.currentButton();
     for (const button of this.thumbnails.querySelectorAll("button")) {
       button.setAttribute("aria-current", String(button === current));
@@ -396,7 +276,7 @@ export class PreviewWorkspace {
     this.stage.classList.toggle("pp-fit-width", this.renderedLong || this.fitWidth);
     this.stage.classList.toggle("pp-continuous", this.renderedLong);
     this.zoom.setText(this.fitWidth ? "适合窗口" : "适合宽度");
-    this.zoom.hidden = this.stage.hidden || this.longMode || this.renderedLong;
+    this.zoom.hidden = this.longMode || this.renderedLong;
     setIcon(this.zoom.createSpan({ cls: "pp-zoom-icon" }), this.fitWidth ? "minimize" : "maximize");
     this.zoom.disabled = !url;
     if (reset) this.stage.scrollTop = 0;

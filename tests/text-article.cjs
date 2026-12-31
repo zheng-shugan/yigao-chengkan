@@ -55,6 +55,8 @@ async function main() {
         close() { this.onClose(); this.modalEl.remove(); }
       }
       class Plugin {
+        async loadData() { return window.pluginData; }
+        async saveData(data) { window.pluginData = data; }
         addCommand(cmd) { window.commands[cmd.id] = cmd; }
         registerEvent() {}
       }
@@ -223,6 +225,7 @@ async function main() {
     await verifyCovers(page, dir);
     await verifyLongImage(page, dir);
     await verifyPreviewReuse(page);
+    await verifyFonts(page);
     await verifyArticleExport(page, dir);
   } finally { await browser.close(); await fs.rm(dir,{recursive:true,force:true}); }
 }
@@ -479,13 +482,6 @@ async function verifyLongImage(page, dir) {
   const cover = page.locator('.pp-preview-image[alt="封面"][src]');
   const coverTitle = page.getByRole("textbox", {name:"封面标题"});
   const longPreview = page.getByRole("img", {name:"文章长图"});
-  const feed = page.getByRole("region", {name:"双列信息流"});
-  const feedImage = feed.getByRole("img", {name:"信息流首图"});
-  const openNote = feed.getByRole("button", {name:"打开笔记详情"});
-  const detail = page.getByRole("region", {name:"笔记详情"});
-  const detailImage = detail.locator("img");
-  const back = detail.getByRole("button", {name:/返回信息流/});
-  const reading = page.getByRole("region", {name:"公众号文章"});
   const ready = () => page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
   await ready();
   assert.equal(await pageMode.getAttribute("aria-pressed"), "true");
@@ -516,58 +512,6 @@ async function verifyLongImage(page, dir) {
   const fit = await largeImage.boundingBox();
   await choose("适合宽度");
   assert.ok((await largeImage.boundingBox()).width > fit.width);
-  const first = await thumbs.getByRole("button", {name:"第 1 页"}).locator("img").getAttribute("src");
-  const second = await largeImage.getAttribute("src");
-  await choose("公众号预览");
-  const stats = reading.locator(".pp-reading-meta");
-  assert.equal(await stats.isVisible(), false);
-  assert.equal(await reading.getByText("公众号预览", {exact:true}).count(), 0);
-  assert.equal(await stage.isVisible(), false);
-  assert.equal(await reading.getByRole("heading", {level:1}).innerText(), "河岸散步路线与图文记录");
-  assert.equal(await reading.locator("ul > li > mark").innerText(), "上游路线");
-  assert.equal(await reading.locator("blockquote").innerText(), "雨后的小路有积水。");
-  await reading.locator("img[src]").first().evaluate(img => img.decode());
-  assert.ok(await reading.locator("img").first().evaluate(img =>
-    Math.abs(img.width / img.height - img.naturalWidth / img.naturalHeight) < .08));
-  assert.equal(await reading.locator("mark").evaluate(mark => {
-    const range = mark.ownerDocument.createRange();
-    range.selectNodeContents(mark);
-    const selection = mark.ownerDocument.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const text = selection.toString();
-    selection.removeAllRanges();
-    return getComputedStyle(mark).userSelect === "none" ? "" : text;
-  }), "上游路线");
-  assert.ok(await reading.evaluate(el => {
-    el.scrollTop = el.scrollHeight;
-    const ending = el.querySelector("p:last-child").getBoundingClientRect();
-    return el.scrollTop > 0 && ending.bottom <= el.getBoundingClientRect().bottom;
-  }));
-  await choose("小红书预览");
-  assert.equal(await stage.isVisible(), false);
-  assert.equal(await thumbs.isVisible(), false);
-  assert.equal(await feedImage.getAttribute("src"), first);
-  assert.equal(await feed.locator(".pp-feed-title").innerText(), "河岸散步路线与图文记录");
-  const columns = await feed.locator(".pp-feed-column").evaluateAll(items => items.map(el => el.getBoundingClientRect().left));
-  assert.ok(columns[0] < columns[1]);
-  await openNote.press("Enter");
-  assert.equal(await feed.isVisible(), false);
-  assert.equal(await detailImage.getAttribute("src"), first);
-  await detail.getByRole("button", {name:"下一张"}).click();
-  assert.equal(await detailImage.getAttribute("src"), second);
-  await detail.getByRole("button", {name:"下一张"}).press("ArrowLeft");
-  assert.equal(await detailImage.getAttribute("src"), first);
-  const swipe = {pointerType:"touch", pointerId:1, isPrimary:true, clientY:100};
-  await detailImage.dispatchEvent("pointerdown", {...swipe, clientX:180});
-  await detailImage.dispatchEvent("pointerup", {...swipe, clientX:90});
-  assert.equal(await detailImage.getAttribute("src"), second);
-  await back.click();
-  assert.equal(await feed.isVisible(), true);
-  assert.ok(await openNote.evaluate(el => el === el.ownerDocument.activeElement));
-  await choose("图片预览");
-  assert.equal(await largeImage.getAttribute("alt"), "第 2 页");
-  assert.ok((await largeImage.boundingBox()).width > fit.width);
   await choose("适合窗口");
   await choose("章节提纲");
   await ready();
@@ -577,47 +521,17 @@ async function verifyLongImage(page, dir) {
   await coverTab.click();
   await coverToggle.check();
   await ready();
-  await choose("公众号预览");
-  const countToggle = page.getByRole("checkbox", {name:"显示字数与预计阅读时间"});
-  assert.equal(await stats.isVisible(), false);
-  await countToggle.check();
-  assert.match(await stats.innerText(), /^[0-9,]+ 字$/);
-  await coverToggle.uncheck();
-  assert.equal(await stats.isVisible(), false);
-  await coverToggle.check();
-  assert.equal(await stats.isVisible(), true);
-  await countToggle.uncheck();
-  assert.equal(await stats.isVisible(), false);
-  await choose("图片预览");
-  await coverTab.click();
+
   await coverTitle.fill("独立封面");
   await ready();
   const initialCoverSrc = await cover.getAttribute("src");
-  await choose("小红书预览");
-  assert.equal(await feedImage.getAttribute("src"), initialCoverSrc);
   await coverTitle.fill("");
-  await feed.getByText("请输入封面标题。", {exact:true}).waitFor();
-  assert.equal(await feedImage.count(), 0);
   assert.equal(await page.getByRole("button", {name:"导出全部"}).isDisabled(), true);
   await coverTitle.fill("独立封面");
   await ready();
-  const coverSrc = await feedImage.getAttribute("src");
+  const coverSrc = await cover.getAttribute("src");
   assert.notEqual(coverSrc, initialCoverSrc);
-  await openNote.click();
-  assert.equal(await detailImage.getAttribute("src"), coverSrc);
-  const firstBody = await page.locator('.pp-thumbnails button[aria-label="第 1 页"] img').getAttribute("src");
-  await detail.getByRole("button", {name:"下一张"}).click();
-  assert.equal(await detailImage.getAttribute("src"), firstBody);
-  await detail.getByRole("button", {name:"上一张"}).click();
-  await coverTitle.fill("");
-  await detail.getByText("请输入封面标题。", {exact:true}).waitFor();
-  assert.equal(await detailImage.isVisible(), false);
-  await coverTitle.fill("独立封面");
-  await ready();
-  const latestCoverSrc = await detailImage.getAttribute("src");
-  assert.notEqual(latestCoverSrc, coverSrc);
-  await choose("图片预览");
-  assert.equal(await largeImage.getAttribute("src"), latestCoverSrc);
+  assert.equal(await largeImage.getAttribute("src"), coverSrc);
   await coverTitle.press("ArrowRight");
   assert.equal(await largeImage.getAttribute("alt"), "封面");
   await thumbs.getByRole("button", {name:"第 2 页"}).click();
@@ -632,6 +546,7 @@ async function verifyLongImage(page, dir) {
   assert.equal(await cover.isVisible(), false);
   assert.equal(await coverToggle.isVisible(), false);
   assert.equal(await thumbs.isVisible(), false);
+  assert.equal(await page.locator(".pp-preview-zoom").isVisible(), false);
   await longPreview.evaluate(img => img.decode());
   assert.ok(await stage.evaluate(el => {
     el.scrollTop = el.scrollHeight;
@@ -641,19 +556,6 @@ async function verifyLongImage(page, dir) {
   assert.equal(png.readUInt32BE(16), 2160);
   assert.ok(png.readUInt32BE(20) > 2880);
   assert.equal(await page.locator(".pp-status").innerText(), "2160 × " + png.readUInt32BE(20) + " px");
-  const longSrc = await longPreview.getAttribute("src");
-  await choose("小红书预览");
-  assert.equal(await feedImage.getAttribute("src"), longSrc);
-  assert.equal(await feed.getByText("长图仅展示顶部 3:4 区域").isVisible(), true);
-  await openNote.click();
-  assert.equal(await detailImage.getAttribute("src"), longSrc);
-  assert.equal(await detail.getByRole("group", {name:"笔记翻图"}).isVisible(), false);
-  await detailImage.evaluate(img => img.decode());
-  assert.ok(await detail.evaluate(el => {
-    el.scrollTop = el.scrollHeight;
-    return el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2;
-  }));
-  await choose("图片预览");
   assert.ok(await stage.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
 
   await choose("经典白底");
@@ -689,7 +591,7 @@ async function verifyLongImage(page, dir) {
   await coverTab.click();
   assert.equal(await coverToggle.isChecked(), true);
   assert.equal(await coverTitle.inputValue(), "独立封面");
-  assert.equal(await cover.getAttribute("src"), latestCoverSrc);
+  assert.equal(await cover.getAttribute("src"), coverSrc);
 
   // Trigger the height guard without first rendering dozens of ordinary pages.
   await page.evaluate(() => {
@@ -721,37 +623,96 @@ async function verifyLongImage(page, dir) {
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "设置");
   assert.equal(await page.getByRole("button", {name:"导出全部"}).isVisible(), true);
   await page.setViewportSize({width:390,height:660});
-  await choose("小红书预览");
-  assert.equal(await feedImage.getAttribute("src"), await cover.getAttribute("src"));
-  assert.ok(await feed.evaluate(el => el.scrollWidth === el.clientWidth));
-  await openNote.click();
-  assert.ok(await detailImage.evaluate(img =>
-    img.getBoundingClientRect().bottom <= img.closest(".pp-note-detail").getBoundingClientRect().bottom));
-  await choose("公众号预览");
-  assert.ok(await reading.evaluate(el => el.scrollWidth === el.clientWidth));
-  await page.setViewportSize({width:1280, height:800});
+  await choose("设置");
   await templateTab.click();
+  assert.ok(await page.locator(".pp-settings-panels").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.getByRole("button",{name:"关闭设置"}).click();
+  console.log("预览工作区通过：分页画廊、悬浮缩放、长图保存、封面恢复及窄屏设置。");
+}
+
+async function verifyFonts(page) {
+  const source = "# Typography 试排\n\n## Heading\n\n" + "正文 Width ABC 中文文字。".repeat(32);
+  const ready = () => page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
+  const body = page.locator(".pp-typography select");
+  const cover = page.locator(".pp-cover-controls .pp-font-field select");
+  const image = page.locator(".pp-preview-image");
+  const choose = name => page.getByRole("button", {name,exact:true}).click();
+  await page.setViewportSize({width:1280,height:800});
+  await page.evaluate(() => {
+    window.queryLocalFonts = async () => [{family:"Arial"}, {family:"Georgia"}, {family:"Arial"}];
+  });
+  await openPicturePreview(page, source);
   await ready();
-  const paper = reading.locator(".pp-reading-paper");
-  const colors = new Set();
-  await reading.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
-  for (const label of ["经典白底", "暖纸便签", "色块专栏", "方格手记", "章节提纲"]) {
-    await page.getByRole("button", {name:label}).click();
-    const style = await paper.evaluate(el => {
-      const css = getComputedStyle(el);
-      return [css.backgroundColor, css.backgroundImage, getComputedStyle(el.querySelector("h1")).backgroundColor];
-    });
-    colors.add(style[0]);
-    if (label === "色块专栏") assert.equal(style[2], "rgb(30, 42, 74)");
-    if (label === "方格手记") assert.match(style[1], /linear-gradient/);
-    assert.ok(await reading.evaluate(el => el.scrollTop > 0 && el.scrollWidth === el.clientWidth));
+  assert.equal(await page.locator(".pp-view-tools,.pp-preview-views,.pp-spec").count(),0);
+  assert.equal(await body.locator("option[value='local:Arial']").count(),1);
+  await image.evaluate(img => img.decode());
+  await body.selectOption("local:Arial");
+  await ready();
+  const normal = await previewBytes(image);
+  for (const label of ["紧凑","偏大","标准"]) {
+    await choose(label);
     await ready();
+    const bytes = await previewBytes(image);
+    if (label === "标准") assert.deepEqual(bytes,normal);
+    else assert.ok(!bytes.equals(normal));
   }
-  assert.equal(colors.size, 5);
-  await choose("图片预览");
-  await choose("公众号预览");
-  assert.equal(await paper.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(245, 248, 251)");
-  console.log("预览工作区用例通过：公众号阅读、小红书信息流与详情、图片浏览、长图保存与分页恢复。");
+  const imageMode = page.locator(".pp-export-modes button");
+  await imageMode.last().click();
+  await ready();
+  const baseline = await previewBytes(image);
+  await choose("偏大");
+  await ready();
+  assert.ok(!baseline.equals(await previewBytes(image)));
+  await choose("标准");
+  await ready();
+  assert.ok(baseline.equals(await previewBytes(image)));
+  await imageMode.first().click();
+  await ready();
+  assert.ok(normal.equals(await previewBytes(image)));
+  const tab = name => page.getByRole("tab", {name}).click();
+  await tab("封面设置");
+  await page.locator(".pp-cover-toggle input").check();
+  await ready();
+  assert.equal(await cover.inputValue(),"body");
+  const initial = await image.getAttribute("src");
+  await tab("正文模板");
+  await body.selectOption("local:Georgia");
+  await ready();
+  await tab("封面设置");
+  assert.notEqual(await image.getAttribute("src"),initial);
+  await cover.selectOption("template");
+  await ready();
+  const independent = await image.getAttribute("src");
+  await tab("正文模板");
+  await body.selectOption("template");
+  await ready();
+  await tab("封面设置");
+  assert.equal(await image.getAttribute("src"),independent);
+  await cover.selectOption("local:Arial");
+  await ready();
+  await tab("正文模板");
+  await choose("偏大");
+  await ready();
+  await body.selectOption("custom");
+  await page.locator(".pp-typography input").fill("Missing-PP-1234");
+  await page.waitForFunction(() => window.pluginData?.bodyFont === "custom:Missing-PP-1234");
+  await ready();
+  await page.evaluate(() => {
+    window.queryLocalFonts = async () => { throw new Error("denied"); };
+    plugin.onload();
+  });
+  await openPicturePreview(page, source);
+  await ready();
+  assert.equal(await body.inputValue(),"custom");
+  assert.equal(await page.locator(".pp-typography input").inputValue(),"Missing-PP-1234");
+  assert.ok(await page.locator(".pp-typography .pp-font-hint").isVisible());
+  assert.equal(await page.locator(".pp-sizes [aria-pressed=true]").innerText(),"偏大");
+  await tab("封面设置");
+  await page.locator(".pp-cover-toggle input").check();
+  await ready();
+  assert.equal(await cover.inputValue(),"local:Arial");
+  await page.evaluate(() => { delete window.queryLocalFonts; });
+  console.log("字体设置通过：三档字号、字体列表去重、封面同步与独立、拒绝授权、偏好恢复和缺失提示。");
 }
 
 async function verifyPreviewReuse(page) {

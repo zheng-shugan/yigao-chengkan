@@ -1,20 +1,24 @@
+import { fontPicker, Preferences } from "./fonts";
 import { coverAuthorLimit, CoverContent, CoverCrop, CoverPaletteIndex, coverTemplates, CoverTemplateId, defaultCoverTemplate, renderCover } from "./cover";
 
 export class CoverEditor {
-  private readonly authorField: HTMLInputElement;
   private revision = 0;
   private timer?: number;
   private blob?: Blob;
   private url?: string;
   private template = defaultCoverTemplate;
   private readonly fieldset: HTMLFieldSetElement;
-  private readonly readingToggle: HTMLInputElement;
   private readonly toggle: HTMLInputElement;
+
+  private refreshFont?: () => void;
+  bodyFontChanged() { this.refreshFont?.(); }
 
   constructor(
     host: HTMLElement, measurementHost: HTMLElement, article: { title: string; wordCount: number },
     sources: string[], pictureURL: (source: string) => Promise<string>,
     prepareLocalPicture: (file: File) => Promise<string>, changed: (feedback?: string) => void,
+    settings: Preferences, fonts: Promise<string[]>, bodyFamily: () => string | undefined,
+    persist: () => void,
   ) {
     const view = host.ownerDocument.defaultView!;
     const fieldset = this.fieldset = host.createEl("fieldset", { cls: "pp-cover-editor" });
@@ -46,11 +50,10 @@ export class CoverEditor {
     const subtitle = subtitleLabel.createEl("textarea", { attr: { rows: "2" } });
     const authorLabel = fields.createEl("label", { text: "作者（可选）" });
     const author = authorLabel.createEl("input", { type: "text", attr: { placeholder: `最多 ${coverAuthorLimit} 个字符` } });
-    this.authorField = author;
     const readingLabel = fields.createEl("label", { cls: "pp-cover-reading" });
-    const reading = this.readingToggle = readingLabel.createEl("input", { type: "checkbox" });
+    const reading = readingLabel.createEl("input", { type: "checkbox" });
     readingLabel.createSpan({ text: "显示字数与预计阅读时间" });
-    readingLabel.createSpan({ cls: "pp-reading-estimate", attr: { "aria-hidden": "true" },
+    readingLabel.createSpan({ cls: "pp-cover-estimate", attr: { "aria-hidden": "true" },
       text: article.wordCount.toLocaleString("zh-CN") + " 字 · " + Math.ceil(article.wordCount / 400) + " 分钟" });
     const palettePicker = controls.createDiv({ cls: "pp-cover-palettes", attr: { role: "group", "aria-label": "封面配色" } });
     const selectedPalettes = new Map<CoverTemplateId, CoverPaletteIndex>();
@@ -97,6 +100,7 @@ export class CoverEditor {
       const selection = imageChoice.value;
       const file = selection === "local" ? localFile : undefined;
       const content: CoverContent = {
+        fontFamily: font.followsBody() ? bodyFamily() : font.current(),
         template, title: title.value, subtitle: subtitle.value,
         author: author.value,
         wordCount: reading.checked ? article.wordCount : undefined,
@@ -168,6 +172,15 @@ export class CoverEditor {
       }
     };
     controls.insertBefore(palettePicker, fields);
+    const font = fontPicker(controls, true, settings.coverFont, fonts, key => {
+      settings.coverFont = key;
+      persist();
+      if (enabled.checked) update();
+    });
+    controls.insertBefore(font.field, fields);
+    this.refreshFont = () => {
+      if (enabled.checked && font.followsBody()) update();
+    };
     renderPalettes();
 
     enabled.onchange = () => {
@@ -201,8 +214,6 @@ export class CoverEditor {
     };
   }
 
-  get byline() { return this.authorField.value.trim(); }
-  get showWordCount() { return this.enabled && this.readingToggle.checked; }
   get ready() { return !this.toggle.checked || !!this.blob; }
   get enabled() { return this.toggle.checked; }
   get previewURL() { return this.url; }

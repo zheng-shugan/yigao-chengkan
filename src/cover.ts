@@ -81,6 +81,7 @@ const coverCSS = `
 `;
 
 export interface CoverContent {
+  fontFamily?: string;
   template: CoverTemplateId;
   title: string;
   subtitle: string;
@@ -95,7 +96,7 @@ const authorCharacters = new Intl.Segmenter(undefined, { granularity: "grapheme"
 export const coverAuthorLimit = 20;
 
 export async function renderCover(doc: Document, {
-  template, title, subtitle, image, author = "", wordCount, palette = 0, crop,
+  template, title, subtitle, image, fontFamily, author = "", wordCount, palette = 0, crop,
 }: CoverContent): Promise<Blob> {
   const design = coverTemplates[template];
   if (!title.trim()) throw new Error("请输入封面标题。");
@@ -161,6 +162,11 @@ export async function renderCover(doc: Document, {
     await photo.decode();
   }
 
+  if (fontFamily) {
+    page.style.fontFamily = fontFamily;
+    heading.style.fontFamily = fontFamily;
+    await doc.fonts.load("700 48px " + fontFamily, title);
+  }
   heading.style.fontSize = design.titleSize + "px";
   doc.body.append(page);
   try {

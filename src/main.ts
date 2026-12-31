@@ -1,7 +1,8 @@
+import { defaults, discoverFonts, fontPicker, Preferences, scales } from "./fonts";
 import { App, setIcon, MarkdownView, Modal, Notice, Plugin, TFile, getFrontMatterInfo } from "obsidian";
 import { article } from "./article";
 import { attachmentsFolderName, prepareArticleExport } from "./article-export";
-import { defaultTemplate, exportScale, pageHeight, pageTemplates, pageWidth, paginate, pictureBounds, renderLongPNG, renderPNG, sizePicture, TemplateId } from "./layout";
+import { type Typography, defaultTemplate, exportScale, pageHeight, pageTemplates, pageWidth, paginate, pictureBounds, renderLongPNG, renderPNG, sizePicture, TemplateId } from "./layout";
 import { CoverEditor } from "./cover-editor";
 import { PreviewWorkspace } from "./preview-workspace";
 import { readPicture } from "./pictures";
@@ -121,7 +122,7 @@ class Preview extends Modal {
   private reusable?: string;
   private generation = 0;
   constructor(
-    app: App, private file: TFile, private source: string, private recent: RecentPreview, private dispose: () => void,
+    app: App, private file: TFile, private source: string, private recent: RecentPreview, private prefs: Preferences, private persist: () => void, private dispose: () => void,
   ) { super(app); }
 
   async onOpen() {
@@ -173,21 +174,6 @@ class Preview extends Modal {
     iconButton(articleButton, "file-text", "导出文章");
     iconButton(button, "download", "导出全部");
     const workspace = new PreviewWorkspace(this.contentEl, actions);
-    const spec = workspace.templates.createDiv({ cls: "pp-spec" });
-    const metric = (label: string, value: string) => {
-      const row = spec.createDiv();
-      row.createSpan({ text: label });
-      return row.createSpan({ text: value });
-    };
-    const resolution = metric("输出规格", "");
-    const typeInfo = metric("正文版心", "");
-    metric("章节亲密比", "3.4 : 1（上松下紧）");
-    const updateSpec = () => {
-      workspace.setReadingTemplate(template);
-      const body = pageTemplates[template];
-      resolution.setText(mode === "long" ? longSize || "正在计算…" : pageWidth * exportScale + " × " + pageHeight * exportScale + " px");
-      typeInfo.setText(body.fontSize + " px · 行高 " + body.lineHeight.toFixed(2));
-    };
     const picker = workspace.templates.createDiv({ cls: "pp-templates", attr: { role: "group", "aria-label": "正文模板" } });
     const cards = new Map<TemplateId, HTMLButtonElement>();
     for (const id of Object.keys(pageTemplates) as TemplateId[]) {
@@ -214,8 +200,33 @@ class Preview extends Modal {
     let exportingArticle = false;
     let template = defaultTemplate;
     let mode: ExportMode = "pages";
+    const fonts = discoverFonts(this.contentEl.ownerDocument);
+    const prefs = this.prefs;
+    const typography = workspace.templates.createDiv({cls:"pp-typography"});
+    let redraw = (_debounce = false) => {};
+    const bodyFont = fontPicker(typography, false, prefs.bodyFont, fonts, key => {
+      prefs.bodyFont = key;
+      this.persist();
+      this.cover?.bodyFontChanged();
+      redraw(key.startsWith("custom:"));
+    });
+    const sizes = typography.createDiv({cls:"pp-font-field"});
+    sizes.createSpan({text:"字号"});
+    const options = sizes.createDiv({cls:"pp-sizes", attr:{role:"group","aria-label":"字号"}});
+    const sizeButtons = new Map<string, HTMLButtonElement>();
+    const labels = { compact:"紧凑", standard:"标准", large:"偏大" };
+    for (const id of Object.keys(scales) as Array<keyof typeof scales>) {
+      const control = options.createEl("button", {text:labels[id],attr:{type:"button","aria-pressed":String(prefs.fontSize === id)}});
+      sizeButtons.set(id, control);
+      control.onclick = () => {
+        if (id === prefs.fontSize) return;
+        prefs.fontSize = id;
+        for (const [key, el] of sizeButtons) el.setAttribute("aria-pressed", String(key === id));
+        this.persist();
+        redraw();
+      };
+    }
     let longSize = "";
-    updateSpec();
     const showOpenFolder = (target: string, revealFile: boolean) => {
       bar.querySelector(".pp-open")?.remove();
       const open = actions.createEl("button", { cls: "pp-open", text: "打开文件夹", attr: { type: "button" } });
@@ -233,6 +244,7 @@ class Preview extends Modal {
     };
     const setBusy = (value: boolean) => {
       busy = value;
+      typography.inert = exportingImages || exportingArticle;
       refreshExport();
       for (const control of modeButtons.values()) control.disabled = value;
       for (const card of cards.values()) card.setAttribute("aria-disabled", String(busy));
@@ -241,6 +253,7 @@ class Preview extends Modal {
       if (articleButton.disabled) return;
       const previousStatus = status.textContent ?? "";
       exportingArticle = true;
+      typography.inert = true;
       refreshExport();
       this.cover?.setLocked(true);
       try {
@@ -269,6 +282,7 @@ class Preview extends Modal {
         if (!this.closed) status.setText("导出失败：" + message(e));
       } finally {
         exportingArticle = false;
+        typography.inert = false;
         if (!this.closed) {
           this.cover?.setLocked(false);
           refreshExport();
@@ -279,8 +293,7 @@ class Preview extends Modal {
     setBusy(true);
     try {
       const bodySource = this.source.slice(getFrontMatterInfo(this.source).contentStart);
-      const { title, blocks, wordCount, reading } = article(doc, bodySource, this.file.basename);
-      workspace.setNoteTitle(title, wordCount);
+      const { title, blocks, wordCount } = article(doc, bodySource, this.file.basename);
       const sources = new Set(blocks.flatMap(block =>
         Array.from(block.querySelectorAll("img"), img => img.dataset.source!)));
       const signature = revision(this.app, this.file, sources);
@@ -340,30 +353,10 @@ class Preview extends Modal {
         }
       }
       const preparedAt = performance.now();
-      for (const image of reading.querySelectorAll("img")) {
-        const source = image.dataset.source!;
-        const data = pictures.get(source);
-        if (data) {
-          image.width = data.width;
-          image.height = data.height;
-          image.alt = source.split("/").pop() || source;
-          image.loading = "lazy";
-          image.decoding = "async";
-          if (image.dataset.width) image.style.width = image.dataset.width + "px";
-        } else {
-          const fallback = doc.createElement("span");
-          fallback.className = "pp-reading-missing";
-          fallback.textContent = "无法读取配图：" + source;
-          image.replaceWith(fallback);
-        }
-      }
-      // A preview link can be selected with the surrounding text without navigating the modal.
-      for (const link of reading.querySelectorAll("a")) link.removeAttribute("href");
-      workspace.setReading(reading, image => pictureURL(image.dataset.source!));
       if (failures.size) {
         const error = "配图读取失败，请修复后重新生成。";
         status.setText(error);
-        workspace.setLayoutState(false, error);
+        workspace.setLayoutState(false);
         const list = workspace.stage.createEl("ul", { cls: "pp-preview-errors" });
         for (const [src, why] of failures) list.createEl("li", { text: src + " · " + why });
         return;
@@ -371,8 +364,7 @@ class Preview extends Modal {
       const cover = this.cover = new CoverEditor(
         workspace.coverSettings, this.contentEl, { title, wordCount }, Array.from(pictures.keys()), pictureURL,
         async file => encodePicture(await preparePicture(file, pageWidth, pageHeight)), feedback => {
-          workspace.showReadingWordCount(cover.showWordCount);
-          workspace.setCover(cover.enabled, cover.previewURL, feedback, cover.byline);
+          workspace.setCover(cover.enabled, cover.previewURL, feedback);
           if (mode === "long") return;
           if (this.blobs.length && !busy) status.setText(bodyStatus());
           const open = bar.querySelector(".pp-open");
@@ -381,14 +373,17 @@ class Preview extends Modal {
             status.setText(bodyStatus());
           }
           refreshExport();
-        },
+        }, prefs, fonts, bodyFont.current, this.persist,
       );
       const bodyStatus = () => (cover.enabled ? "封面 + " : "共 ") + this.blobs.length + " 页正文";
-      const generate = async (cached?: BodyImages) => {
+      const generate = async (type: Typography, cached?: BodyImages) => {
         const layoutStart = performance.now();
         const copies = blocks.map(block => doc.importNode(block, true));
         for (const block of copies) {
           for (const img of block.querySelectorAll("img")) sizePicture(img, template, pictures.get(img.dataset.source!));
+        }
+        if (type.fontFamily) {
+          await Promise.all([400,700].map(weight => doc.fonts.load(weight + " 36px " + type.fontFamily, "中文ABC")));
         }
         await doc.fonts.ready;
         if (this.closed) return;
@@ -399,12 +394,12 @@ class Preview extends Modal {
           const result = await renderLongPNG(doc, copies, template, pictures, () => {
             renderStart = performance.now();
             status.setText("正在生成高清长图…");
-          }, cached?.layoutHeight ? { blob: cached.blobs[0], height: cached.layoutHeight } : undefined);
+          }, cached?.layoutHeight ? { blob: cached.blobs[0], height: cached.layoutHeight } : undefined, type);
           layoutHeight = result.layoutHeight;
           blobs.push(result.blob);
           longSize = result.width + " × " + result.height + " px";
         } else {
-          const pages = paginate(doc, copies, template);
+          const pages = paginate(doc, copies, template, type);
           renderStart = performance.now();
           const concurrency = navigator.hardwareConcurrency >= 8 ? 3 : 2;
           for (let i = 0; i < pages.length; i += concurrency) {
@@ -413,7 +408,7 @@ class Preview extends Modal {
             status.setText("正在生成高清图片 " + range + " / " + pages.length + "…");
             // Wait for all encoders before dismantling the measuring document.
             const batch = await Promise.allSettled(pages.slice(i, end).map(page => renderPNG(page, { pictures })));
-            if (this.closed) return;
+            if (this.closed || pendingStyle) return;
             for (const result of batch) {
               if (result.status === "rejected") throw result.reason;
               blobs.push(result.value);
@@ -426,7 +421,12 @@ class Preview extends Modal {
         });
         return { blobs, layoutHeight };
       };
-      const render = async () => {
+      let pendingStyle = false;
+      let styleTimer: number | undefined;
+      const view = typography.ownerDocument.defaultView!;
+      const render = async (): Promise<void> => {
+        styleTimer = undefined;
+        pendingStyle = false;
         this.reusable = undefined;
         setBusy(true);
         workspace.setLayoutState(true);
@@ -435,10 +435,11 @@ class Preview extends Modal {
         const nextUrls: string[] = [];
         let error: string | undefined;
         try {
-          const key = mode + ":" + template;
+          const type = { fontFamily: bodyFont.current(), fontScale: scales[prefs.fontSize] };
+          const key = JSON.stringify([mode, template, type.fontFamily, prefs.fontSize]);
           const hit = this.data.get(key);
-          const result = mode === "pages" && hit ? hit : await generate(hit);
-          if (this.closed || !result) return;
+          const result = mode === "pages" && hit ? hit : await generate(type, hit);
+          if (this.closed || !result || pendingStyle) return;
           const { blobs } = result;
           if (!hit || hit.layoutHeight !== result.layoutHeight) this.data.put(key, result);
           for (const blob of blobs) nextUrls.push(URL.createObjectURL(blob));
@@ -447,7 +448,6 @@ class Preview extends Modal {
           this.urls = nextUrls;
           this.blobs = blobs;
           if (signature && canReuse) this.reusable = signature;
-          updateSpec();
           status.setText(mode === "long" ? longSize : bodyStatus());
         } catch (e) {
           nextUrls.forEach(url => URL.revokeObjectURL(url));
@@ -457,17 +457,34 @@ class Preview extends Modal {
           if (!this.closed) status.setText(error);
         } finally {
           doc.body.replaceChildren();
+          if (pendingStyle && !this.closed) return render();
           if (!this.closed) {
-            workspace.setLayoutState(false, error);
+            workspace.setLayoutState(false);
             setBusy(false);
           }
         }
+      };
+      redraw = debounce => {
+        if (this.closed) return;
+        if (styleTimer !== undefined) {
+          view.clearTimeout(styleTimer);
+          styleTimer = undefined;
+        } else if (busy) {
+          pendingStyle = true;
+          return;
+        }
+        if (debounce) {
+          this.reusable = undefined;
+          setBusy(true);
+          styleTimer = view.setTimeout(() => {
+            if (!this.closed) void render();
+          }, 300);
+        } else void render();
       };
       for (const [id, card] of cards) {
         card.onclick = () => {
           if (busy || (id === template && this.blobs.length)) return;
           template = id;
-          updateSpec();
           for (const [key, option] of cards) option.setAttribute("aria-pressed", String(key === id));
           void render();
         };
@@ -477,7 +494,6 @@ class Preview extends Modal {
           if (busy || id === mode) return;
           mode = id;
           if (mode === "long") longSize = "";
-          updateSpec();
           workspace.setMode(id === "long");
           iconButton(button, "download", id === "long" ? "导出长图" : "导出全部");
           for (const [key, option] of modeButtons) option.setAttribute("aria-pressed", String(key === id));
@@ -525,8 +541,7 @@ class Preview extends Modal {
       if (!this.closed) {
         const error = "排版失败：" + message(e);
         status.setText(error);
-        workspace.setReadingError(error);
-        workspace.setLayoutState(false, error);
+        workspace.setLayoutState(false);
       }
     }
   }
@@ -551,7 +566,23 @@ class Preview extends Modal {
 export default class YigaoChengkan extends Plugin {
   private previews = new Set<Modal>();
   private recent = new RecentPreview();
+  private prefs = { ...defaults };
+  private saving = Promise.resolve();
+  private persist = () => {
+    const snapshot = { ...this.prefs };
+    this.saving = this.saving.then(() => this.saveData(snapshot)).catch(e => {
+      new Notice("字体偏好保存失败：" + message(e));
+    });
+  };
   onload() {
+    const loaded = this.loadData().then((saved: Partial<Preferences> | null) => {
+      if (!saved) return;
+      for (const key of ["bodyFont","coverFont"] as const) {
+        const value = saved[key];
+        if (typeof value === "string" && /^(template$|obsidian$|local:|custom:)/.test(value)) this.prefs[key] = value;
+      }
+      if (saved.fontSize && Object.hasOwn(scales,saved.fontSize)) this.prefs.fontSize = saved.fontSize;
+    }).catch(e => new Notice("字体偏好读取失败：" + message(e)));
     // A rewrite may preserve both file size and timestamp. Invalidate on vault
     // events as well as checking attachment stats on open.
     this.registerEvent(this.app.vault.on("modify", () => this.recent.invalidate()));
@@ -564,7 +595,12 @@ export default class YigaoChengkan extends Plugin {
       if (!file) return;
       try {
         const source = await readNoteSource(file, view);
-        const modal: Modal = new Preview(this.app, file, source, this.recent, () => this.previews.delete(modal));
+        await loaded;
+        const prefs = { ...this.prefs };
+        const modal: Modal = new Preview(this.app, file, source, this.recent, prefs, () => {
+          this.prefs = { ...prefs };
+          this.persist();
+        }, () => this.previews.delete(modal));
         this.previews.add(modal);
         modal.open();
       } catch (e) { new Notice(message(e)); }

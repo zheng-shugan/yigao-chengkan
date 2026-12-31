@@ -36,7 +36,7 @@ const templateCSS = Object.entries(pageTemplates).map(([key, template]) => {
   const page = `.page[data-template="${key}"]`;
   const { top, bottom, side, paper, ink, accent, highlight, codeBg, fontSize, lineHeight, gap } = template;
   return `
-${page}{padding:${top}px ${side}px ${bottom}px;background:${paper};color:${ink};font:${fontSize}px/${lineHeight} ${fontFamily}}
+${page}{padding:${top}px ${side}px ${bottom}px;background:${paper};color:${ink};font:calc(${fontSize}px * var(--body-scale,1))/${lineHeight} var(--body-family,${fontFamily})}
 ${page}>*+*{margin-top:${gap}px}
 ${page} .quoted{border-left-color:${accent}}
 ${page} mark{background:${highlight};color:inherit}
@@ -51,19 +51,19 @@ body{margin:0}
 .page.pp-long-page{height:auto}
 .page>*{position:relative;margin:0}
 h1,h2,h3,h4,h5,h6{line-height:1.3;font-weight:700}
-h1{font-size:62px;line-height:1.24;text-wrap:balance;letter-spacing:-.01em}h2{font-size:49px}h3{font-size:43px}h4{font-size:39px}h5{font-size:37px}h6{font-size:36px}
+h1{font-size:calc(62px * var(--body-scale,1));line-height:1.24;text-wrap:balance;letter-spacing:-.01em}h2{font-size:calc(49px * var(--body-scale,1))}h3{font-size:calc(43px * var(--body-scale,1))}h4{font-size:calc(39px * var(--body-scale,1))}h5{font-size:calc(37px * var(--body-scale,1))}h6{font-size:calc(36px * var(--body-scale,1))}
 a{color:#244e65;text-decoration:underline}
 .quoted{border-left:5px solid;padding-left:25px;color:#49515a}
 [data-marker]::before{content:attr(data-marker);position:absolute;right:calc(100% + 8px);top:0}
 pre,code{font-family:ui-monospace,monospace;font-size:.86em;background:#f2f3f4;white-space:pre-wrap}
 figure img{display:block;max-width:100%;height:auto;margin:auto}
 hr{height:2px;border:0;background:#d0d0d0}
-table{border-collapse:collapse;width:100%;font-size:30px}td,th{border:1px solid #bbb;padding:6px}
+table{border-collapse:collapse;width:100%;font-size:calc(30px * var(--body-scale,1))}td,th{border:1px solid #bbb;padding:6px}
 ${templateCSS}
 .page{position:relative;text-autospace:normal;font-kerning:normal}
 .page .quoted{color:#52525b;border-left-color:#a1a1aa;padding-block:5px}
 .page[data-template="warm"]::before{content:"";position:absolute;inset:48px 34px;border:2px solid #e6dccd;pointer-events:none}
-.page[data-template="warm"]>h1{font:700 54px/1.24 "Songti SC","Noto Serif CJK SC",SimSun,serif;color:#2a2018}
+.page[data-template="warm"]>h1{font:700 calc(54px * var(--body-scale,1))/1.24 var(--body-family,"Songti SC","Noto Serif CJK SC",SimSun,serif);color:#2a2018}
 .page[data-template="warm"]>[data-article-title]+[data-prose]{margin-top:52px}
 .page[data-template="warm"]>[data-prose]+[data-prose]{margin-top:40px}
 .page[data-template="warm"] a{color:#71533d}
@@ -71,7 +71,7 @@ ${templateCSS}
 .page[data-template="warm"] :is(h2,h3){color:#5c4632}
 .page[data-template="warm"] :is(td,th){border-color:#e6dccd}
 .page[data-template="column"][data-first]>[data-article-title]{
-  background:#1e2a4a;color:#fafaf9;padding:68px 72px;font-size:64px;line-height:1.24;
+  background:#1e2a4a;color:#fafaf9;padding:68px 72px;font-size:calc(64px * var(--body-scale,1));line-height:1.24;
   margin:-\${pageTemplates.column.top}px -\${pageTemplates.column.side}px 0}
 .page[data-template="column"][data-first]>[data-article-title] mark{background:#45577d}
 .page[data-template="column"]:not([data-first])::before{
@@ -81,15 +81,18 @@ ${templateCSS}
 .page[data-template="grid"]{
   background-image:linear-gradient(#9a907626 1px,transparent 1px),linear-gradient(90deg,#9a907626 1px,transparent 1px);
   background-size:46px 46px;background-position:center top}
-.page[data-template="grid"]>h1{color:#1a3f2d;font-family:"Songti SC","Noto Serif CJK SC",SimSun,serif}
+.page[data-template="grid"]>h1{color:#1a3f2d;font-family:var(--body-family,"Songti SC","Noto Serif CJK SC",SimSun,serif)}
 .page[data-template="grid"]>h2{width:fit-content;max-width:100%;color:#1a3f2d;border-bottom:5px solid #24543c;padding-bottom:7px}
 .page[data-template="grid"] .quoted{background:rgba(36,84,60,.06);color:#314c3e;border-left-color:#24543c}
-.page[data-template="outline"]>h1{color:#14334a;font-size:66px}
+.page[data-template="outline"]>h1{color:#14334a;font-size:calc(66px * var(--body-scale,1))}
 .page[data-template="outline"]>h2{border-left:7px solid #1f5f8b;padding-left:24px;color:#18496b}
-.page[data-template="outline"]>h3{font-size:39px;color:#385e77}
+.page[data-template="outline"]>h3{font-size:calc(39px * var(--body-scale,1));color:#385e77}
 .page[data-template="outline"] .quoted{background:#eaf2f8;color:#2c4a63;border-left-color:#1f5f8b}
 .page[data-template="outline"] [data-marker]::before{color:#1f5f8b;font-weight:650}
 .page:is([data-template="grid"],[data-template="column"],[data-template="outline"]) .quoted{padding:20px 30px;border-radius:8px}
+/* Keep the heading with the text below it, including after a size change. */
+.page[data-template] > * + :is(h1,h2,h3,h4,h5,h6) { margin-top:calc(51px * var(--body-scale,1)); }
+.page[data-template] > :is(h1,h2,h3,h4,h5,h6) + :not(h1,h2,h3,h4,h5,h6) { margin-top:calc(15px * var(--body-scale,1)); }
 `;
 
 export type PreparedPicture = HTMLCanvasElement | HTMLImageElement;
@@ -163,7 +166,12 @@ function split(block: HTMLElement, floor: number): HTMLElement | null {
   return tail;
 }
 
-function createPage(doc: Document, id: TemplateId, first: boolean) {
+export interface Typography {
+  fontFamily?: string;
+  fontScale?: number;
+}
+
+function createPage(doc: Document, id: TemplateId, first: boolean, typography: Typography) {
   if (first && !doc.head.querySelector("style[data-pp-layout]")) {
     const style = doc.createElement("style");
     style.dataset.ppLayout = "";
@@ -173,15 +181,17 @@ function createPage(doc: Document, id: TemplateId, first: boolean) {
   const page = doc.createElement("article");
   page.className = "page";
   page.dataset.template = id;
+  if (typography.fontFamily) page.style.setProperty("--body-family", typography.fontFamily);
+  if (typography.fontScale) page.style.setProperty("--body-scale", String(typography.fontScale));
   if (first) page.dataset.first = "";
   doc.body.append(page);
   return page;
 }
 
-export function paginate(doc: Document, blocks: HTMLElement[], id = defaultTemplate): HTMLElement[] {
+export function paginate(doc: Document, blocks: HTMLElement[], id = defaultTemplate, typography: Typography = {}): HTMLElement[] {
   const pages: HTMLElement[] = [];
   function nextPage() {
-    const page = createPage(doc, id, !pages.length);
+    const page = createPage(doc, id, !pages.length, typography);
     pages.push(page);
     return page;
   }
@@ -268,9 +278,9 @@ export const exportScale = 2;
 
 export async function renderLongPNG(
   doc: Document, blocks: HTMLElement[], id: TemplateId, pictures?: Pictures,
-  onRender?: () => void, cached?: { blob: Blob; height: number },
+  onRender?: () => void, cached?: { blob: Blob; height: number }, typography: Typography = {},
 ) {
-  const page = createPage(doc, id, true);
+  const page = createPage(doc, id, true, typography);
   page.classList.add("pp-long-page");
   try {
     for (const block of blocks) page.append(block);
