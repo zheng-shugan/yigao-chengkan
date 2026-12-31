@@ -91,6 +91,7 @@ async function main() {
         const ctx = pixel.getContext("2d", {willReadFrequently:true});
         const origin = page.getBoundingClientRect();
         for (const img of page.querySelectorAll("figure img")) {
+          expect(getComputedStyle(img).visibility === "hidden" && !img.style.visibility, "Placeholder must be hidden by CSS");
           const box = img.getBoundingClientRect();
           expect(Math.abs(box.width / box.height - 2) < .01, "Placeholder lost aspect ratio");
           for (const [part, color] of [[.15,"255,0,0,255"],[.5,"250,246,239,255"],[.85,"0,0,255,255"]]) {

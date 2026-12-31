@@ -57,6 +57,7 @@ a{color:#244e65;text-decoration:underline}
 [data-marker]::before{content:attr(data-marker);position:absolute;right:calc(100% + 8px);top:0}
 pre,code{font-family:ui-monospace,monospace;font-size:.86em;background:#f2f3f4;white-space:pre-wrap}
 figure img{display:block;max-width:100%;height:auto;margin:auto}
+figure img.pp-picture-placeholder{visibility:hidden}
 hr{height:2px;border:0;background:#d0d0d0}
 table{border-collapse:collapse;width:100%;font-size:calc(30px * var(--body-scale,1))}td,th{border:1px solid #bbb;padding:6px}
 ${templateCSS}
@@ -109,7 +110,7 @@ export function sizePicture(img: HTMLImageElement, id: TemplateId, source?: Prep
     // Keep the intrinsic ratio during pagination, including fitFigure's width changes.
     img.width = widthPx;
     img.style.aspectRatio = widthPx + " / " + heightPx;
-    img.style.visibility = "hidden";
+    img.classList.add("pp-picture-placeholder");
   }
 }
 const heading = (el: Element) => /^H[1-6]$/.test(el.tagName);
