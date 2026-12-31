@@ -6,7 +6,7 @@ import { type Typography, defaultTemplate, exportScale, pageHeight, pageTemplate
 import { CoverEditor } from "./cover-editor";
 import { PreviewWorkspace } from "./preview-workspace";
 import { readPicture } from "./pictures";
-import { BodyImages, PreviewData, RecentPreview, revision } from "./preview-cache";
+import { BodyImages, PreviewData } from "./preview-cache";
 import { safeFileName, saveFile, writeArticlePackage, writePages } from "./output";
 
 // Bound the extra memory held between template changes. Each active page
@@ -43,16 +43,22 @@ async function preparePicture(blob: Blob, width: number, height: number) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-// Defer PNG conversion until an embedded image is needed.
-function encodePicture(canvas: HTMLCanvasElement): Promise<string> {
+function pictureBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob(blob => {
-      if (!blob) return reject(new Error("配图转换失败"));
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    }, "image/png");
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("配图转换失败")), "image/png");
+  });
+}
+
+// A cover's SVG must embed its selected picture. Body pages composite directly
+// and never need a base64 copy of the note's other pictures.
+async function encodePicture(picture: HTMLCanvasElement | HTMLImageElement): Promise<string> {
+  const blob = picture instanceof HTMLCanvasElement
+    ? await pictureBlob(picture) : await (await fetch(picture.src)).blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -115,14 +121,13 @@ type ExportMode = keyof typeof exportModes;
 
 class Preview extends Modal {
   private closed = false;
+  private cancelStyle?: () => void;
   private urls: string[] = [];
   private blobs: Blob[] = [];
   private cover?: CoverEditor;
   private data = new PreviewData();
-  private reusable?: string;
-  private generation = 0;
   constructor(
-    app: App, private file: TFile, private source: string, private recent: RecentPreview, private prefs: Preferences, private persist: () => void, private dispose: () => void,
+    app: App, private file: TFile, private source: string, private prefs: Preferences, private persist: () => void, private dispose: () => void,
   ) { super(app); }
 
   async onOpen() {
@@ -294,28 +299,24 @@ class Preview extends Modal {
     try {
       const bodySource = this.source.slice(getFrontMatterInfo(this.source).contentStart);
       const { title, blocks, wordCount } = article(doc, bodySource, this.file.basename);
-      const sources = new Set(blocks.flatMap(block =>
-        Array.from(block.querySelectorAll("img"), img => img.dataset.source!)));
-      const signature = revision(this.app, this.file, sources);
-      this.generation = this.recent.generation;
-      this.data = this.recent.take(this.source, signature);
+      const sources = new Set<string>();
+      for (const block of blocks) {
+        for (const image of block.querySelectorAll("img")) sources.add(image.dataset.source!);
+      }
       const pictures = this.data.pictures;
-      const encoded = new Map<string, Promise<string>>();
+      let encoded: { source: string; url: Promise<string> } | undefined;
       const pictureURL = (source: string) => {
-        let data = encoded.get(source);
-        if (!data) {
-          const picture = pictures.get(source)!;
-          data = picture instanceof HTMLCanvasElement ? encodePicture(picture) : Promise.resolve(picture.src);
-          encoded.set(source, data);
-        }
-        return data;
+        if (encoded?.source === source) return encoded.url;
+        const picture = pictures.get(source)!;
+        const url = encodePicture(picture);
+        encoded = { source, url };
+        return url;
       };
       const failures = new Map<string, string>();
       const { width, height } = pictureBounds(defaultTemplate);
       const started = performance.now();
       let remaining = pictureBudget;
-      const pending = Array.from(sources).filter(source => !pictures.has(source));
-      let canReuse = true;
+      const pending = Array.from(sources);
       // Bound simultaneous full-size decodes and commit in note order for cover choices.
       for (let i = 0; i < pending.length; i += 2) {
         const batch = pending.slice(i, i + 2);
@@ -324,8 +325,13 @@ class Preview extends Modal {
           const file = await readPicture(this.app, this.file, source);
           if (!this.closed) return preparePicture(file, width, height);
         }));
-        if (this.closed) return;
         for (const [index, result] of results.entries()) {
+          if (this.closed) {
+            if (result.status === "fulfilled" && result.value) {
+              result.value.width = result.value.height = 0;
+            }
+            continue;
+          }
           const source = batch[index];
           if (result.status === "rejected") {
             failures.set(source, message(result.reason));
@@ -339,21 +345,25 @@ class Preview extends Modal {
               remaining -= bytes;
               pictures.set(source, canvas);
             } else {
-              canReuse = false;
               // The browser can evict and re-decode compressed pictures on demand.
-              const image = new Image();
-              image.src = await encodePicture(canvas);
+              const compressed = await pictureBlob(canvas);
               canvas.width = canvas.height = 0;
-              await image.decode();
-              if (this.closed) return;
+              if (this.closed) continue;
+              const image = new Image();
+              image.src = URL.createObjectURL(compressed);
               pictures.set(source, image);
+              await image.decode();
             }
-          } catch (e) { failures.set(source, message(e)); }
-          if (this.closed) return;
+          } catch (e) {
+            canvas.width = canvas.height = 0;
+            failures.set(source, message(e));
+          }
         }
+        if (this.closed) return;
       }
       const preparedAt = performance.now();
       if (failures.size) {
+        this.data.dispose();
         const error = "配图读取失败，请修复后重新生成。";
         status.setText(error);
         workspace.setLayoutState(false);
@@ -363,7 +373,11 @@ class Preview extends Modal {
       }
       const cover = this.cover = new CoverEditor(
         workspace.coverSettings, this.contentEl, { title, wordCount }, Array.from(pictures.keys()), pictureURL,
-        async file => encodePicture(await preparePicture(file, pageWidth, pageHeight)), feedback => {
+        async file => {
+          const canvas = await preparePicture(file, pageWidth, pageHeight);
+          try { return await encodePicture(canvas); }
+          finally { canvas.width = canvas.height = 0; }
+        }, feedback => {
           workspace.setCover(cover.enabled, cover.previewURL, feedback);
           if (mode === "long") return;
           if (this.blobs.length && !busy) status.setText(bodyStatus());
@@ -402,17 +416,25 @@ class Preview extends Modal {
           const pages = paginate(doc, copies, template, type);
           renderStart = performance.now();
           const concurrency = navigator.hardwareConcurrency >= 8 ? 3 : 2;
-          for (let i = 0; i < pages.length; i += concurrency) {
-            const end = Math.min(i + concurrency, pages.length);
-            const range = end === i + 1 ? String(end) : (i + 1) + "–" + end;
-            status.setText("正在生成高清图片 " + range + " / " + pages.length + "…");
-            // Wait for all encoders before dismantling the measuring document.
-            const batch = await Promise.allSettled(pages.slice(i, end).map(page => renderPNG(page, { pictures })));
-            if (this.closed || pendingStyle) return;
-            for (const result of batch) {
-              if (result.status === "rejected") throw result.reason;
-              blobs.push(result.value);
+          // The backing store is about 24 MiB per page. Reuse each slot only
+          // after its PNG has finished encoding, including on cancelled renders.
+          const surfaces = Array.from({ length: Math.min(concurrency, pages.length) }, () => doc.createElement("canvas"));
+          try {
+            for (let i = 0; i < pages.length; i += concurrency) {
+              const end = Math.min(i + concurrency, pages.length);
+              const range = end === i + 1 ? String(end) : (i + 1) + "–" + end;
+              status.setText("正在生成高清图片 " + range + " / " + pages.length + "…");
+              // Wait for all encoders before dismantling the measuring document.
+              const batch = await Promise.allSettled(pages.slice(i, end).map((page, slot) =>
+                renderPNG(page, { pictures, surface: surfaces[slot] })));
+              if (this.closed || pendingStyle) return;
+              for (const result of batch) {
+                if (result.status === "rejected") throw result.reason;
+                blobs.push(result.value);
+              }
             }
+          } finally {
+            for (const canvas of surfaces) canvas.width = canvas.height = 0;
           }
         }
         console.debug("一稿成刊 · 耗时（毫秒）", {
@@ -424,10 +446,10 @@ class Preview extends Modal {
       let pendingStyle = false;
       let styleTimer: number | undefined;
       const view = typography.ownerDocument.defaultView!;
+      this.cancelStyle = () => view.clearTimeout(styleTimer);
       const render = async (): Promise<void> => {
         styleTimer = undefined;
         pendingStyle = false;
-        this.reusable = undefined;
         setBusy(true);
         workspace.setLayoutState(true);
         bar.querySelector(".pp-open")?.remove();
@@ -447,7 +469,6 @@ class Preview extends Modal {
           this.clearPages();
           this.urls = nextUrls;
           this.blobs = blobs;
-          if (signature && canReuse) this.reusable = signature;
           status.setText(mode === "long" ? longSize : bodyStatus());
         } catch (e) {
           nextUrls.forEach(url => URL.revokeObjectURL(url));
@@ -474,7 +495,6 @@ class Preview extends Modal {
           return;
         }
         if (debounce) {
-          this.reusable = undefined;
           setBusy(true);
           styleTimer = view.setTimeout(() => {
             if (!this.closed) void render();
@@ -548,9 +568,13 @@ class Preview extends Modal {
 
   onClose() {
     this.closed = true;
+    this.cancelStyle?.();
+    this.cancelStyle = undefined;
     this.cover?.dispose();
-    if (this.reusable && this.generation === this.recent.generation) this.recent.save(this.source, this.reusable, this.data);
-    else this.data.dispose();
+    this.data.dispose();
+    this.cover = undefined;
+    this.source = "";
+    for (const img of this.contentEl.querySelectorAll("img")) img.removeAttribute("src");
     this.clearPages();
     this.contentEl.empty();
     this.dispose();
@@ -565,7 +589,6 @@ class Preview extends Modal {
 
 export default class YigaoChengkan extends Plugin {
   private previews = new Set<Modal>();
-  private recent = new RecentPreview();
   private prefs = { ...defaults };
   private saving = Promise.resolve();
   private persist = () => {
@@ -583,9 +606,6 @@ export default class YigaoChengkan extends Plugin {
       }
       if (saved.fontSize && Object.hasOwn(scales,saved.fontSize)) this.prefs.fontSize = saved.fontSize;
     }).catch(e => new Notice("字体偏好读取失败：" + message(e)));
-    // A rewrite may preserve both file size and timestamp. Invalidate on vault
-    // events as well as checking attachment stats on open.
-    this.registerEvent(this.app.vault.on("modify", () => this.recent.invalidate()));
     const readNoteSource = async (file: TFile, view?: MarkdownView | null) => {
       if (view && view.file === file && view.getMode() === "source") return view.editor.getValue();
       return this.app.vault.cachedRead(file);
@@ -597,7 +617,7 @@ export default class YigaoChengkan extends Plugin {
         const source = await readNoteSource(file, view);
         await loaded;
         const prefs = { ...this.prefs };
-        const modal: Modal = new Preview(this.app, file, source, this.recent, prefs, () => {
+        const modal: Modal = new Preview(this.app, file, source, prefs, () => {
           this.prefs = { ...prefs };
           this.persist();
         }, () => this.previews.delete(modal));
@@ -640,6 +660,5 @@ export default class YigaoChengkan extends Plugin {
   }
   onunload() {
     for (const preview of this.previews) preview.close();
-    this.recent.invalidate();
   }
 }

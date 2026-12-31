@@ -1,83 +1,92 @@
 import { sanitizeHTMLToDom } from "obsidian";
-import MarkdownIt from "markdown-it";
+import type MarkdownIt from "markdown-it";
 
-const md = new MarkdownIt({ html: false });
+let parser: InstanceType<typeof MarkdownIt> | undefined;
 
-const highlightMarker = "=".charCodeAt(0);
-md.inline.ruler.before("emphasis", "vault-highlight", (state, silent) => {
-  const { src, pos, posMax } = state;
-  if (silent || state.env?.publicText || pos + 2 > posMax || !src.startsWith("==", pos)) return false;
-  let end = pos + 2;
-  while (end < posMax && src[end] === "=") end++;
-  state.pos = end;
-  if (end !== pos + 2 || src[pos - 1] === "=") {
-    state.pending += src.slice(pos, end);
+// Do not initialise the Markdown engine for users who only edit notes.
+function markdownParser() {
+  if (parser) return parser;
+  const Markdown = require("markdown-it") as typeof MarkdownIt;
+  const md = new Markdown({ html: false });
+
+  const highlightMarker = "=".charCodeAt(0);
+  md.inline.ruler.before("emphasis", "vault-highlight", (state, silent) => {
+    const { src, pos, posMax } = state;
+    if (silent || state.env?.publicText || pos + 2 > posMax || !src.startsWith("==", pos)) return false;
+    let end = pos + 2;
+    while (end < posMax && src[end] === "=") end++;
+    state.pos = end;
+    if (end !== pos + 2 || src[pos - 1] === "=") {
+      state.pending += src.slice(pos, end);
+      return true;
+    }
+    state.push("text", "", 0).content = "==";
+    state.delimiters.push({
+      marker: highlightMarker,
+      length: 0,
+      token: state.tokens.length - 1,
+      end: -1,
+      open: end < posMax && /\S/u.test(src[end]),
+      close: true, // Allow the space before a closing pair in highlighted notes.
+    });
     return true;
-  }
-  state.push("text", "", 0).content = "==";
-  state.delimiters.push({
-    marker: highlightMarker,
-    length: 0,
-    token: state.tokens.length - 1,
-    end: -1,
-    open: end < posMax && /\S/u.test(src[end]),
-    close: true, // Allow the space before a closing pair in highlighted notes.
   });
-  return true;
-});
 
-md.inline.ruler2.before("fragments_join", "vault-highlight", state => {
-  const resolve = (delimiters: typeof state.delimiters) => {
-    for (const opener of delimiters) {
-      if (opener.marker !== highlightMarker || opener.end < 0) continue;
-      const open = state.tokens[opener.token];
-      const close = state.tokens[delimiters[opener.end].token];
-      Object.assign(open, { type: "mark_open", tag: "mark", nesting: 1, markup: "==", content: "" });
-      Object.assign(close, { type: "mark_close", tag: "mark", nesting: -1, markup: "==", content: "" });
+  md.inline.ruler2.before("fragments_join", "vault-highlight", state => {
+    const resolve = (delimiters: typeof state.delimiters) => {
+      for (const opener of delimiters) {
+        if (opener.marker !== highlightMarker || opener.end < 0) continue;
+        const open = state.tokens[opener.token];
+        const close = state.tokens[delimiters[opener.end].token];
+        Object.assign(open, { type: "mark_open", tag: "mark", nesting: 1, markup: "==", content: "" });
+        Object.assign(close, { type: "mark_close", tag: "mark", nesting: -1, markup: "==", content: "" });
+      }
+    };
+    resolve(state.delimiters);
+    for (const meta of state.tokens_meta) {
+      if (meta?.delimiters) resolve(meta.delimiters);
     }
+    return true;
+  });
+
+  md.inline.ruler.before("image", "vault-image", (state, silent) => {
+    const match = /^!\[\[([^\]\n]+)\]\]/.exec(state.src.slice(state.pos));
+    if (!match) return false;
+    if (!silent) {
+      const [src, label = ""] = match[1].split("|");
+      const token = state.push("image", "img", 0);
+      token.attrSet("src", src.trim());
+      if (/^[1-9]\d*$/.test(label.trim()) && Number.isSafeInteger(Number(label))) {
+        token.attrSet("data-width", label.trim());
+      }
+      token.content = label;
+    }
+    state.pos += match[0].length;
+    return true;
+  });
+  // Keep attachments inert until the user opens the preview.
+  md.renderer.rules.image = (tokens, i) => {
+    const source = md.utils.escapeHtml(String(tokens[i].attrGet("src") ?? ""));
+    const width = tokens[i].attrGet("data-width");
+    return '<img data-source="' + source + '"' + (width ? ' data-width="' + width + '"' : '') + ' />';
   };
-  resolve(state.delimiters);
-  for (const meta of state.tokens_meta) {
-    if (meta?.delimiters) resolve(meta.delimiters);
-  }
-  return true;
-});
 
-md.inline.ruler.before("image", "vault-image", (state, silent) => {
-  const match = /^!\[\[([^\]\n]+)\]\]/.exec(state.src.slice(state.pos));
-  if (!match) return false;
-  if (!silent) {
-    const [src, label = ""] = match[1].split("|");
-    const token = state.push("image", "img", 0);
-    token.attrSet("src", src.trim());
-    if (/^[1-9]\d*$/.test(label.trim()) && Number.isSafeInteger(Number(label))) {
-      token.attrSet("data-width", label.trim());
-    }
-    token.content = label;
-  }
-  state.pos += match[0].length;
-  return true;
-});
-// Keep attachments inert until the user opens the preview.
-md.renderer.rules.image = (tokens, i) => {
-  const source = md.utils.escapeHtml(String(tokens[i].attrGet("src") ?? ""));
-  const width = tokens[i].attrGet("data-width");
-  return '<img data-source="' + source + '"' + (width ? ' data-width="' + width + '"' : '') + ' />';
-};
-
-md.inline.ruler.before("link", "vault-link", (state, silent) => {
-  if (!state.env?.publicText || !state.src.startsWith("[[", state.pos)) return false;
-  const match = /^\[\[([^\]\n]+)\]\]/.exec(state.src.slice(state.pos));
-  if (!match) return false;
-  const [target, alias] = match[1].split("|");
-  const [path, heading] = target.split("#");
-  if (!silent) state.pending += alias?.trim() || path.split("/").pop()?.replace(/\.md$/i, "") || heading || "";
-  state.pos += match[0].length;
-  return true;
-});
+  md.inline.ruler.before("link", "vault-link", (state, silent) => {
+    if (!state.env?.publicText || !state.src.startsWith("[[", state.pos)) return false;
+    const match = /^\[\[([^\]\n]+)\]\]/.exec(state.src.slice(state.pos));
+    if (!match) return false;
+    const [target, alias] = match[1].split("|");
+    const [path, heading] = target.split("#");
+    if (!silent) state.pending += alias?.trim() || path.split("/").pop()?.replace(/\.md$/i, "") || heading || "";
+    state.pos += match[0].length;
+    return true;
+  });
+  parser = md;
+  return md;
+}
 
 function renderArticle(doc: Document, markdown: string, title: string, publicText = false) {
-  const root = doc.adoptNode(sanitizeHTMLToDom(md.render(markdown, { publicText })));
+  const root = doc.adoptNode(sanitizeHTMLToDom(markdownParser().render(markdown, { publicText })));
   if (root.firstElementChild?.tagName !== "H1") {
     const heading = doc.createElement("h1");
     heading.textContent = title;
@@ -87,7 +96,7 @@ function renderArticle(doc: Document, markdown: string, title: string, publicTex
 }
 
 export function articleTitle(markdown: string, fallback: string): string {
-  const tokens = md.parse(markdown, {});
+  const tokens = markdownParser().parse(markdown, {});
   if (tokens[0]?.type === "heading_open" && tokens[0].tag === "h1" && tokens[1]?.type === "inline") {
     const text = (tokens[1].children ?? [])
       .map(token => token.type === "text" || token.type === "code_inline"

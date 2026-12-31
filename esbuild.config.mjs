@@ -26,6 +26,7 @@ const licenseBanner = notices.map(notice => notice.trim().replace(/\r\n/g, "\n")
 await build({
   entryPoints: ["src/main.ts"],
   bundle: true,
+  minify: true,
   platform: "node",
   format: "cjs",
   external: ["obsidian", "electron", "@electron/remote"],

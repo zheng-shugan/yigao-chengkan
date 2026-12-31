@@ -302,7 +302,13 @@ export async function renderLongPNG(
 
 export async function renderPNG(
   page: HTMLElement,
-  options: { css?: string; layoutHeight?: number; size?: { width: number; height: number }; pictures?: Pictures } = {},
+  options: {
+    surface?: HTMLCanvasElement;
+    css?: string;
+    layoutHeight?: number;
+    size?: { width: number; height: number };
+    pictures?: Pictures;
+  } = {},
 ): Promise<Blob> {
   const { css = pageCSS, layoutHeight = pageHeight, pictures } = options;
   const size = options.size ?? { width: pageWidth * exportScale, height: pageHeight * exportScale };
@@ -319,14 +325,16 @@ export async function renderPNG(
   await image.decode();
   // Avoid a large readback on the UI thread when encoding a tall PNG.
   const canvas = layoutHeight > pageHeight && typeof OffscreenCanvas !== "undefined"
-    ? new OffscreenCanvas(width, height) : doc.createElement("canvas");
+    ? new OffscreenCanvas(width, height) : options.surface ?? doc.createElement("canvas");
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   try {
     const settings = { alpha: !page.dataset.template };
     const context = canvas.getContext("2d", settings);
     if (!context || !("drawImage" in context)) throw new Error("无法创建图片画布。");
+    if (options.surface) context.resetTransform();
     context.drawImage(image, 0, 0);
+    image.removeAttribute("src");
     // Body figures occupy their own blocks. Composite their full-resolution pixels
     // directly so the SVG carries layout only, not another copy of every PNG.
     if (pictures?.size) {
@@ -350,6 +358,6 @@ export async function renderPNG(
     if ("convertToBlob" in canvas) return await canvas.convertToBlob({ type: "image/png" });
     return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG 生成失败")), "image/png"));
   } finally {
-    canvas.width = canvas.height = 0;
+    if (!options.surface) canvas.width = canvas.height = 0;
   }
 }

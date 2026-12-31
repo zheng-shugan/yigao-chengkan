@@ -1,9 +1,6 @@
-import type { App, TFile } from "obsidian";
 import type { PreparedPicture } from "./layout";
-import { resolvePicture } from "./pictures";
 
 const pngBudget = 96 * 1024 * 1024;
-const idleLifetime = 2 * 60_000;
 
 export interface BodyImages {
   blobs: Blob[];
@@ -45,68 +42,17 @@ export class PreviewData {
     for (const blob of result.blobs) this.bytes -= blob.size;
   }
 
-  clearResults() {
-    this.results.clear();
-    this.bytes = 0;
-  }
-
   dispose() {
     for (const picture of this.pictures.values()) {
-      if (picture instanceof HTMLCanvasElement) picture.width = picture.height = 0;
+      if (picture instanceof HTMLCanvasElement) {
+        picture.width = picture.height = 0;
+      } else {
+        URL.revokeObjectURL(picture.src);
+        picture.removeAttribute("src");
+      }
     }
     this.pictures.clear();
-    this.clearResults();
-  }
-}
-
-// Only local attachments with known revisions qualify for cross-window reuse.
-// Resolve links again: two vault files may have the same basename.
-export function revision(app: App, file: TFile, sources: Set<string>) {
-  const entries = [];
-  for (const source of sources) {
-    if (/^https?:\/\//i.test(source)) return;
-    const attachment = resolvePicture(app, file, source);
-    if (!attachment?.stat) return;
-    const { mtime, ctime, size } = attachment.stat;
-    if (!Number.isFinite(mtime) || !Number.isFinite(size)) return;
-    entries.push([source, attachment.path, mtime, ctime, size]);
-  }
-  return JSON.stringify([file.path, file.basename, entries]);
-}
-
-export class RecentPreview {
-  generation = 0;
-
-  invalidate() {
-    this.generation++;
-    this.clear();
-  }
-
-  private last?: { source: string; revision: string; data: PreviewData };
-  private timer?: number;
-
-  // Move ownership to the new window, never share mutable canvases between modals.
-  take(source: string, revision?: string) {
-    const last = this.last;
-    if (last && last.revision === revision) {
-      if (last.source !== source) last.data.clearResults();
-      this.last = undefined;
-      window.clearTimeout(this.timer);
-      return last.data;
-    }
-    this.clear();
-    return new PreviewData();
-  }
-
-  save(source: string, revision: string, data: PreviewData) {
-    this.clear();
-    this.last = { source, revision, data };
-    this.timer = window.setTimeout(() => this.clear(), idleLifetime);
-  }
-
-  private clear() {
-    window.clearTimeout(this.timer);
-    this.last?.data.dispose();
-    this.last = undefined;
+    this.results.clear();
+    this.bytes = 0;
   }
 }

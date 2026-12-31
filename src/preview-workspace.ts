@@ -199,8 +199,6 @@ export class PreviewWorkspace {
         this.page = 0;
       }
       this.buildThumbnails();
-    } else if (this.coverButton) {
-      this.setSource(this.coverButton.querySelector("img")!, url);
     }
     this.refreshImage(toggled);
   }
@@ -215,17 +213,15 @@ export class PreviewWorkspace {
     this.pageButtons = [];
     if (this.renderedLong || !this.urls.length) return;
     if (this.coverEnabled) {
-      this.coverButton = this.thumbnail("封面", this.coverURL, () => this.selectCover());
+      this.coverButton = this.thumbnail("封面", () => this.selectCover());
     }
-    this.pageButtons = this.urls.map((url, i) => this.thumbnail("第 " + (i + 1) + " 页", url, () => this.selectPage(i)));
+    this.pageButtons = this.urls.map((_, i) => this.thumbnail("第 " + (i + 1) + " 页", () => this.selectPage(i)));
   }
 
-  private thumbnail(label: string, url: string | undefined, select: () => void) {
+  private thumbnail(label: string, select: () => void) {
     const thumb = this.thumbnails.createEl("button", {
       cls: "pp-thumbnail", attr: { type: "button", "aria-label": label },
     });
-    const preview = thumb.createSpan({ cls: "pp-thumbnail-image" });
-    this.setSource(preview.createEl("img", { attr: { alt: "", loading: "lazy", decoding: "async" } }), url);
     thumb.createSpan({ cls: "pp-thumbnail-label", text: label === "封面" ? label : label.split(" ")[1].padStart(2, "0") });
     thumb.onclick = select;
     return thumb;

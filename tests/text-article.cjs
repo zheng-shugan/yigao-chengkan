@@ -51,7 +51,7 @@ async function main() {
           this.titleEl = this.modalEl.createEl("h2");
           this.contentEl = this.modalEl.createDiv({cls:"modal-content"});
         }
-        open() { this.onOpen(); }
+        open() { this.opened = this.onOpen(); }
         close() { this.onClose(); this.modalEl.remove(); }
       }
       class Plugin {
@@ -132,7 +132,6 @@ async function main() {
           return { path: p, name: p.split("/").pop(), extension: p.split(".").pop() };
         }},
         vault: {
-          on(event, callback) { if (event === "modify") window.vaultModified = callback; },
           readBinary: f => f.path === "损坏.png" ? new ArrayBuffer(2) : f.path === "dirB/dup.png" ? remoteImage : localImage,
           cachedRead: async f => window.vaultNotes?.[f.path] ?? window.source,
         }
@@ -261,13 +260,13 @@ async function verifyCovers(page, dir) {
   const coverTab = page.getByRole("tab", {name:"封面设置"});
   const templateTab = page.getByRole("tab", {name:"正文模板"});
   const cover = page.locator('.pp-preview-image[alt="封面"][src]');
-  const body = page.locator('.pp-thumbnails .pp-thumbnail:not([aria-label="封面"]) img');
+  const body = page.locator(".pp-preview-image");
   const heading = page.getByRole("textbox", {name: "封面标题"});
   const subtitle = page.getByRole("textbox", {name: "副标题（可选）"});
   const choice = page.getByRole("combobox", {name: "封面配图"});
   const localInput = page.locator('.pp-cover-images input[type="file"]');
   const ready = () => page.waitForFunction(() => document.querySelector(".pp-toolbar .mod-cta")?.disabled === false);
-  const sources = () => body.evaluateAll(images => images.map(image => image.src));
+  const sources = () => page.evaluate(() => [...plugin.previews].at(-1).urls);
   const exportPages = async () => {
     await exportButton.click();
     await page.getByRole("button", {name: "打开文件夹"}).waitFor();
@@ -500,7 +499,7 @@ async function verifyLongImage(page, dir) {
   await thumbs.getByRole("button", {name:"第 2 页"}).click();
   assert.equal(await largeImage.getAttribute("alt"), "第 2 页");
   assert.equal(await stage.locator(".pp-peek-left img").getAttribute("src"),
-    await thumbs.locator("img").first().getAttribute("src"));
+    await page.evaluate(() => [...plugin.previews].at(-1).urls[0]));
   await stage.locator(".pp-peek-left").click();
   assert.equal(await largeImage.getAttribute("alt"), "第 1 页");
   await stage.locator(".pp-peek-right").click();
@@ -754,29 +753,60 @@ async function verifyPreviewReuse(page) {
   try {
     const note = "# 速度测试\n\n![[同名.png]]";
     assert.deepEqual(await repeat(note), [1, true]);
+    assert.equal(await page.locator(".pp-thumbnails img").count(), 0);
     const first = await previewBytes(page.locator(".pp-preview-image"));
-    assert.deepEqual(await repeat(note), [1, true]);
+    const old = await page.evaluateHandle(() => {
+      const modal = [...plugin.previews][0];
+      return { modal, canvas: [...modal.data.pictures.values()][0] };
+    });
+    const oldURL = await page.locator(".pp-preview-image").getAttribute("src");
+    assert.deepEqual(await repeat(note), [2, false]);
+    assert.deepEqual(await old.evaluate(({modal, canvas}) => ({
+      pixels: canvas.width * canvas.height,
+      pictures: modal.data.pictures.size,
+      results: modal.data.results.size,
+      blobs: modal.blobs.length,
+      urls: modal.urls.length,
+      source: modal.source,
+    })), {pixels:0, pictures:0, results:0, blobs:0, urls:0, source:""});
+    await old.dispose();
+    assert.ok(await page.evaluate(async url => fetch(url).then(() => false, () => true), oldURL));
     assert.deepEqual(await previewBytes(page.locator(".pp-preview-image")), first);
     await page.getByRole("button", {name:"暖纸便签",exact:true}).click();
     await ready();
-    assert.equal(await page.evaluate(() => bodyPNGs.at(-1) === bodyPNGs[0]), false);
+    assert.equal(await page.evaluate(() => bodyPNGs.at(-1) === bodyPNGs[1]), false);
     await page.getByRole("button", {name:"经典白底",exact:true}).click();
     await ready();
-    assert.equal(await page.evaluate(() => bodyPNGs.at(-1) === bodyPNGs[0]), true);
-    assert.deepEqual(await repeat(note + "\n\n正文变化"), [1, false]);
+    assert.equal(await page.evaluate(() => bodyPNGs.at(-1) === bodyPNGs[1]), true);
+    assert.deepEqual(await repeat(note + "\n\n正文变化"), [3, false]);
     await page.evaluate(() => { window.version++; });
-    assert.deepEqual(await repeat(note), [2, false]);
-    assert.notDeepEqual(await previewBytes(page.locator(".pp-preview-image")), first);
-    await page.evaluate(() => { for (const modal of [...plugin.previews]) modal.close(); vaultModified(); });
-    assert.deepEqual(await repeat(note), [3, false]);
-    await page.evaluate(() => vaultModified());
     assert.deepEqual(await repeat(note), [4, false]);
+    assert.notDeepEqual(await previewBytes(page.locator(".pp-preview-image")), first);
+    // A vault read finishing after a close must not recreate a canvas or a page.
+    const delayed = await page.evaluateHandle(async note => {
+      for (const modal of [...plugin.previews]) modal.close();
+      const read = plugin.app.vault.readBinary;
+      let release, signal;
+      const started = new Promise(resolve => { signal = resolve; });
+      plugin.app.vault.readBinary = () => new Promise(resolve => { release = resolve; signal(); });
+      window.source = note;
+      commands["export-note"].checkCallback(false);
+      await started;
+      const preview = [...plugin.previews][0];
+      preview.close();
+      plugin.app.vault.readBinary = read;
+      release(localImage);
+      await preview.opened;
+      return preview;
+    }, note);
+    assert.deepEqual(await delayed.evaluate(m => [m.data.pictures.size, m.urls.length, m.blobs.length]), [0, 0, 0]);
+    await delayed.dispose();
     const network = "# 网络笔记\n\n![蓝](https://example.org/blue.png)";
     await repeat(network);
     const count = await page.evaluate(() => bodyPNGs.length);
     await repeat(network);
     assert.ok(await page.evaluate(() => bodyPNGs.length) > count);
-    console.log("预览复用用例通过：重新打开、模板切换、笔记修改、附件变更、网络图片重新获取。");
+    console.log("预览释放用例通过：关窗清理、窗口内模板复用、重新打开、延迟读取和网络图片。");
   } finally { await page.evaluate(() => restoreVault()); }
 }
 

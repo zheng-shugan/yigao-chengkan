@@ -25,7 +25,7 @@
   --interactive-accent:var(--pp-focus); --font-ui-small:13px; --font-ui-smaller:12px;
 }
 .pp-workspace-modal * { box-sizing:border-box; }
-.pp-workspace-modal .modal-header,.pp-window-title,.pp-page-count,.pp-thumbnail-image {
+.pp-workspace-modal .modal-header,.pp-window-title,.pp-page-count {
   position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); padding:0; margin:0;
 }
 .pp-workspace-modal .modal-close-button { position:absolute; z-index:5; top:10px; right:8px; width:32px; height:32px; display:grid; place-items:center; color:var(--pp-muted); }
