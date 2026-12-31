@@ -1,11 +1,11 @@
 {
-  "name": "draft-to-page",
+  "name": "yigao-chengkan",
   "version": "1.6.1",
   "private": true,
   "license": "MIT",
   "scripts": {
-    "build": "tsc --noEmit && node esbuild.config.mjs",
-    "package": "npm run build && mkdir -p dist/draft-to-page && cp main.js manifest.json styles.css dist/draft-to-page/ && cd dist && rm -f draft-to-page.zip && zip -q draft-to-page.zip draft-to-page/main.js draft-to-page/manifest.json draft-to-page/styles.css",
+    "build": "node scripts/check-release.cjs && tsc --noEmit && node esbuild.config.mjs",
+    "package": "npm run build && mkdir -p dist/yigao-chengkan && cp main.js manifest.json styles.css dist/yigao-chengkan/ && node scripts/check-release.cjs dist/yigao-chengkan && cd dist && rm -f yigao-chengkan.zip && zip -q yigao-chengkan.zip yigao-chengkan/main.js yigao-chengkan/manifest.json yigao-chengkan/styles.css",
     "test": "node tests/text-article.cjs && node tests/pagination.cjs"
   },
   "dependencies": {

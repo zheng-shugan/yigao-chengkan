@@ -6,7 +6,9 @@
 
 **社区插件目录**。上架后，在桌面版 Obsidian 的「设置 → 第三方插件 → 浏览」搜索「Draft to Pages」，安装并启用。
 
-**手动安装**。从 GitHub Releases 下载 `main.js`、`manifest.json` 和 `styles.css`，一起放到笔记库的 `.obsidian/plugins/draft-to-page/`。从源码生成的 `dist/draft-to-page.zip` 解压后也可以放到插件目录。重启 Obsidian 后，在「设置 → 第三方插件」启用「Draft to Pages」。
+**手动安装**。从 GitHub Releases 下载 `main.js`、`manifest.json` 和 `styles.css`，一起放到笔记库的 `.obsidian/plugins/yigao-chengkan/`。从源码生成的 `dist/yigao-chengkan.zip` 解压后也可以放到插件目录。重启 Obsidian 后，在「设置 → 第三方插件」启用「Draft to Pages」。
+
+如果此前手动安装到了 `draft-to-page` 文件夹，请先停用插件并备份设置，退出 Obsidian，再将该文件夹改名为 `yigao-chengkan`。若目标目录已存在，请先备份两份目录，保留需要的 data.json，避免覆盖设置。
 
 如果已手动安装早期的「长文一键出图」（`publish-picture`），先在同一个笔记库停用旧插件，再安装并启用「Draft to Pages」。如果为旧插件设置了快捷键，请给新插件的命令重新绑定。
 
@@ -38,13 +40,14 @@
 
 ## 从源码构建
 
-使用 Node.js 22 和 npm，在项目目录运行 `npm ci` 和 `npm run build`。构建会执行 TypeScript 类型检查，并在根目录生成包含运行依赖的 `main.js`。运行 `npm test` 需要 Chrome、`unzip` 和可用的中文字体。运行 `npm run package` 会通过系统的 `zip` 命令生成 `dist/draft-to-page.zip`。
+使用 Node.js 22 和 npm，在项目目录运行 `npm ci` 和 `npm run build`。构建会执行 TypeScript 类型检查，并在根目录生成包含运行依赖的 `main.js`。运行 `npm test` 需要 Chrome、`unzip` 和可用的中文字体。运行 `npm run package` 会通过系统的 `zip` 命令生成 `dist/yigao-chengkan.zip`。
 
 ## 发布新版本
 
-1. 同步更新 `manifest.json`、`package.json`、`package-lock.json` 的版本，并在 `versions.json` 记录该版本对应的最低 Obsidian 版本。
-2. 将改动推送到公开 GitHub 仓库的默认分支 `main`，确认 CI 通过。
-3. 在该提交创建带发布说明的版本标签，例如 `git tag -a 1.3.1 -m "一稿成刊 1.3.1"`，再运行 `git push origin 1.3.1`。标签应与 manifest 版本一致，格式为 `x.y.z`。Actions 完成验证后会自动公开 GitHub Release。
+1. 插件登记 ID 固定为 `yigao-chengkan`。改显示名时保留 ID。更新 manifest.json、package.json、package-lock.json 和 versions.json 后运行 `npm run package` 和 `npm test`。
+2. 推送 main 并确认对应提交的 CI 通过。创建与版本号完全一致的带注释标签，注释中写入实际变更说明，推送该标签。
+3. 等待 Release 工作流成功。在公开发布页确认发布说明和三个独立附件，逐个下载 main.js、manifest.json、styles.css，核对构建摘要以及清单 ID、版本号。源码压缩包不能用于安装。
+
 4. 首次发版后，在 [Obsidian Community Directory](https://community.obsidian.md/) 关联 GitHub 账户、提交仓库，并根据审核结果发布条目。上架后的更新由目录从 GitHub Releases 检测。
 
 ## 许可证

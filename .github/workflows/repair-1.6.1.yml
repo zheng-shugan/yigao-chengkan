@@ -1,0 +1,62 @@
+name: Repair 1.6.1 assets
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/repair-1.6.1.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  repair:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: '1.6.1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Confirm this is the original release and only metadata changed
+        run: |
+          test "$(git rev-parse refs/tags/1.6.1)" = '0f188b24493ca69667d897e484775dd581807556'
+          git diff --exit-code 1.6.1 HEAD -- src styles.css esbuild.config.mjs tsconfig.json
+          git show 1.5.1:manifest.json | node -e 'const assert = require("node:assert/strict"); assert.equal(JSON.parse(require("node:fs").readFileSync(0, "utf8")).id, require("./manifest.json").id)'
+          git show origin/main:manifest.json | cmp manifest.json -
+          node scripts/check-release.cjs
+      - run: npm ci
+      - run: npm run build
+      - name: Restore the three missing files and notes on the existing release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,assets,body > "$RUNNER_TEMP/release.json"
+          jq -e '.tagName == "1.6.1" and .isDraft == false and (.assets | length == 0) and ((.body // "") | test("^\\s*$"))' "$RUNNER_TEMP/release.json"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## 一稿成刊 1.6.1
+
+          - 关闭预览后立即清空图片缓存，减少多图笔记的内存占用。
+          - 优化分页图片和长图生成，保留当前窗口内的模板复用。
+          - 修复配图占位样式触发的 Obsidian 检查错误，恢复原有插件 ID。
+
+          手动安装请下载下方 main.js、manifest.json、styles.css，放到笔记库的 .obsidian/plugins/yigao-chengkan/ 中。使用 draft-to-page 手动安装的用户请先备份设置，停用旧副本后再迁移。
+
+          NOTES
+          echo "安装附件基于原标签的插件源码，登记 ID 已更正。构建提交 https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" >> "$RUNNER_TEMP/notes.md"
+          gh release upload "$RELEASE_TAG" main.js manifest.json styles.css
+          gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view "$RELEASE_TAG" --json isDraft,body --jq '.isDraft == false and (.body | test("[^[:space:]]"))' | grep -qx true
+          export EXPECTED_DIGEST="$(sha256sum main.js manifest.json styles.css | sha256sum | cut -d ' ' -f 1)"
+          node scripts/verify-public-release.cjs

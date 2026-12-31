@@ -21,6 +21,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Verify registered plugin ID and version files
+        run: node scripts/check-release.cjs
       - run: npm ci
       - uses: obsidianmd/obsidian-workflows@v1
         with:

@@ -38,16 +38,12 @@ jobs:
             exit 1
           fi
           git show origin/main:manifest.json | cmp manifest.json -
-          node <<'NODE'
-          const assert = require("node:assert/strict");
-          const manifest = require("./manifest.json");
-          const lock = require("./package-lock.json");
-          assert.equal(manifest.version, process.env.RELEASE_TAG, "Tag must equal manifest version");
-          assert.equal(require("./package.json").version, manifest.version);
-          assert.equal(lock.version, manifest.version);
-          assert.equal(lock.packages[""].version, manifest.version);
-          assert.equal(require("./versions.json")[manifest.version], manifest.minAppVersion);
-          NODE
+          node scripts/check-release.cjs
+          git cat-file -e "refs/tags/$RELEASE_TAG^{tag}" || {
+            echo "Create an annotated tag with release notes (git tag -a)." >&2
+            exit 1
+          }
+          git for-each-ref --format='%(contents)' "refs/tags/$RELEASE_TAG" | grep -q '[^[:space:]]'
 
   check:
     needs: verify
@@ -145,5 +141,6 @@ jobs:
             exit 1
           fi
           git for-each-ref --format='%(contents)' "refs/tags/$RELEASE_TAG" > "$assets_dir/notes.md"
-          gh api --method PATCH "$api_root/$release_id" -F draft=false -F "body=@$assets_dir/notes.md" \
-            --jq '.html_url'
+          gh api --method PATCH "$api_root/$release_id" -F draft=false -F "body=@$assets_dir/notes.md" --jq '.html_url'
+          gh release view "$RELEASE_TAG" --json isDraft,body --jq '.isDraft == false and (.body | test("[^[:space:]]"))' | grep -qx true
+          node scripts/verify-public-release.cjs
